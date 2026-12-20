@@ -27,8 +27,9 @@ RetroCE is three licences in two executables, kept apart on purpose:
 - **Our own code** (the window, controls, gamepad reading, sound, the cores' wrappers — the files that say so) is
   **MIT** (`LICENSE-MIT`), so it can be linked with either core.
 - **RetroCE.exe** (NES) = our code + [QuickNES](https://github.com/libretro/QuickNES_Core) (libretro, commit
-  `26bb785`, GPL-2 / LGPL-2.1+) + [VestaCore](https://github.com/TpuPyku/VestaCore) (GPL-3): the whole program is
-  under the GPL (`LICENSE`). VestaPad.dll is our code + VestaCore `vpad`, GPL as well.
+  `26bb785`; the files we use are LGPL-2.1-or-later, emu2413 MIT) + [VestaCore](https://github.com/TpuPyku/VestaCore)
+  (GPL-3): the whole program is under the **GPL-3** (`LICENSE`). VestaPad.dll is our code + VestaCore `vpad`, GPL-3 as
+  well.
 - **RetroMD.exe** (Sega) = the same window built without VestaCore + [PicoDrive](https://github.com/irixxxx/picodrive)
   (commit `be3bce4`, C cores FAME/C and CZ80, emu2413). PicoDrive's licence (`native/md/COPYING`) is MAME-style
   **non-commercial** and is not compatible with the GPL, so it cannot share an executable with QuickNES or VestaCore.

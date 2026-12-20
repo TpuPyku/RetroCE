@@ -9,8 +9,8 @@ Genesis, Master System, Game Gear — только свои ROM игрока, о
 
 - Наш код (окно `retroce.cpp`, `rcontrols`, `rcore*`, `rpad`, `rfile`, `sndout`, `md/mdrun`, `md/mdbench`,
   `md/stubs.c`, `md/compat`) — **MIT** (`LICENSE-MIT`): его можно собирать с любым ядром.
-- **RetroCE.exe** — наш код + QuickNES (GPL-2/LGPL) + VestaCore (`vhap`, `vlogdir`, `vlogfile`; GPL-3) → GPL.
-  VestaPad.dll — наш код + VestaCore `vpad` → GPL.
+- **RetroCE.exe** — наш код + QuickNES (LGPL-2.1+) + VestaCore (`vhap`, `vlogdir`, `vlogfile`; GPL-3) → **GPL-3**.
+  VestaPad.dll — наш код + VestaCore `vpad` → GPL-3.
 - **RetroMD.exe** — тот же `retroce.cpp`, собранный с `/DRETRO_MD` (без VestaCore: свой лог и VHAP не нужны) +
   PicoDrive (`native/md/COPYING`: некоммерческая, в стиле MAME; изменённый исходник — только вместе с полным
   исходником программы). С GPL несовместима → отдельный exe, отдельный процесс. Бесплатно, без ключа поддержки.
@@ -19,7 +19,8 @@ Genesis, Master System, Game Gear — только свои ROM игрока, о
 
 - **QuickNES** (github.com/libretro/QuickNES_Core, коммит `26bb785`; Nes_Emu Shay Green): файлы `nes_emu/` в
   `native/nes/` без папки `tools/`. Первый коммит репозитория — они как есть, `git diff` от него показывает все правки.
-  Лицензия: репозиторий GPL-2, файлы blargg — LGPL-2.1+; программа целиком — **GPL-2** (`LICENSE`).
+  Лицензия: репозиторий QuickNES_Core — GPL-2, но взятые файлы blargg — LGPL-2.1 «или более поздняя», emu2413 — MIT;
+  с VestaCore (GPL-3) программа целиком — **GPL-3** (`LICENSE`; было GPL-2, решение пользователя 21.12).
 - Почему QuickNES: только целые числа (на ARM ГУ нет быстрого FPU), C++ без C++11 — собирается VS2005, 56 мапперов
   (`nes/mappers/`: NROM, MMC1–MMC5, UxROM, CNROM, AxROM, VRC2/4/6/7, FME-7, Namco 163 и др.) — почти вся библиотека Денди.
 - Сборка: `/TP /GR-`, `compat/stdint.h`; на ARM ещё `compat/ce/errno.h` (пустой) и принудительный
