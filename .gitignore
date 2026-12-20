@@ -16,3 +16,8 @@ boot.txt
 *.nes
 RetroCE/ROMs/
 saves/
+# made by tools/make_src.py into the build output folder (the release and the Setup take them from there)
+RetroCE/RetroCE-src.zip
+RetroCE/LICENSE.txt
+RetroCE/LICENSE-MIT.txt
+RetroCE/COPYING-PicoDrive.txt
