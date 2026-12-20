@@ -1,4 +1,4 @@
-// sndout.h - RetroCE: the sound card (DoomCE's sndout) - waveOut (COREDLL on the unit, winmm on the PC), 16-bit mono at
+// sndout.h - RetroCE's own code, MIT licence (LICENSE-MIT): the sound card (DoomCE's sndout) - waveOut (COREDLL on the unit, winmm on the PC), 16-bit mono at
 // kNesRate, a few short buffers kept full by its own thread from the game's ring (rcontrols.h SRing) under a lock.
 #ifndef SNDOUT_H
 #define SNDOUT_H

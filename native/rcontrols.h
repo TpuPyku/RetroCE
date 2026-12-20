@@ -1,10 +1,10 @@
-// rcontrols.h - RetroCE: what the player's hands mean (pure, test_retroce). The NES pad's buttons from the USB gamepad
-// (VestaCore vpad), the touch bars beside the picture (no steering wheel, no wheel keys: the game is the back seats',
+// rcontrols.h - RetroCE's own code, MIT licence (LICENSE-MIT): what the player's hands mean (pure, test_retroce). The
+// NES and Mega Drive pads' buttons from the USB gamepads (rpad), the touch bars beside the picture (no steering wheel, no wheel keys: the game is the back seats',
 // the user 2026-12-20); the gate (the passengers' question); the lists' cursor (the ROMs, the pause menu); the frame pacing; the sound's ring.
 #ifndef RCONTROLS_H
 #define RCONTROLS_H
 
-#include "vpad.h"
+#include "rpad.h"
 
 // ---- the NES pad (QuickNES's joypad bits)
 enum {
@@ -15,11 +15,27 @@ enum {
 // The gamepad's buttons for each NES one (masks of VPadState.buttons). The defaults - the user's PXN-9613 (HID
 // numbers): A 1 and 4, B 2 and 5, Select 11, Start 12, the menu Home (the consumer key) and 13. RetroCE.ini:
 // pad_a=1,4 pad_b=2,5 pad_select=11 pad_start=12 pad_menu=home,13
-struct PadMap { unsigned long a, b, select, start, menu; };
+struct PadMap {
+    unsigned long a, b, select, start, menu;
+    // the Mega Drive's (6 buttons; RetroCE.ini md_a=1 md_b=2 md_c=5 md_x=4 md_y=7 md_z=8 md_mode=11; Start: pad_start)
+    unsigned long mdA, mdB, mdC, mdX, mdY, mdZ, mdMode;
+};
 void          PadMapDefaults(PadMap* m);
-unsigned long ButtonMask(const char* list);   // "1,4" -> bits 0 and 3; "home" - VPAD_HOME; 0 - nothing valid
+unsigned long ButtonMask(const char* list);   // "1,4" -> bits 0 and 3; "home" - RPAD_HOME; 0 - nothing valid
 enum { kStickDead = 64 };                     // of 127: the stick's travel before it counts as the d-pad
-int NesOfPad(const PadMap& m, const VPadState& s, bool* menu);
+int NesOfPad(const PadMap& m, const RPadState& s, bool* menu);
+
+// ---- the Mega Drive pad (PicoDrive's bits, md/mdrun.h); Master System / Game Gear: B - button 1, C - button 2
+enum {
+    PMD_UP = 1, PMD_DOWN = 2, PMD_LEFT = 4, PMD_RIGHT = 8, PMD_B = 0x10, PMD_C = 0x20, PMD_A = 0x40, PMD_START = 0x80,
+    PMD_Z = 0x100, PMD_Y = 0x200, PMD_X = 0x400, PMD_MODE = 0x800
+};
+int MdOfPad(const PadMap& m, const RPadState& s, bool* menu);
+int MdOfNes(int nes);
+
+// The players: the attached pads in slot order (on: per slot) - one left in slot 2 is player 1. slots: the slot of
+// each player; the players' count
+int PadPlayers(const bool* on, int nslots, int* slots);   // the touch bars' and the PC keyboard's NES bits as the Mega Drive's: «Выбор» is C
 // A button down when the pad came (the PXN-9613 on the PC reported its Home held at rest in one of its modes) counts
 // only once it was let go: stuck - those still down since the attach (set it to the first report's buttons)
 unsigned long Unstuck(unsigned long* stuck, unsigned long buttons);
@@ -50,8 +66,8 @@ int      ListTop(int sel, int n, int rows, int top);  // the first row shown kee
 
 // ---- the frame pacing: NES frames at 60.0988 / s from the clock. owedUs: the time not yet run; out: frames to run
 // now (at most kMaxCatchUp, the rest dropped - a slow unit runs slower rather than in bursts).
-enum { kFrameUs = 16639, kMaxCatchUp = 3 };
-int FramesDue(unsigned long* owedUs, unsigned long dtMs);
+enum { kFrameUs = 16639, kMaxCatchUp = 3 };   // (the NES; the Mega Drive's PAL games: 20000)
+int FramesDue(unsigned long* owedUs, unsigned long dtMs, unsigned long frameUs);
 
 // ---- the sound's ring: the game's frames in, the sound card's thread out (under its lock); full - the oldest
 // dropped, empty - silence (a slow frame)
@@ -63,13 +79,14 @@ void SRingPut(SRing* r, const short* in, int n);
 int  SRingTake(SRing* r, short* out, int n);   // the samples taken (the rest of out: zeros)
 
 // ---- the picture: the NES's 256 x 224 (the 8 overscan rows top and bottom cut) as 4:3 the full height, centred;
-// aspect: the unit's wide pixels (VestaCore vaspect)
+// aspect: the unit's wide pixels (measured 2026-12-18: a pixel's width : height = 459 : 415)
 void PictureRect(int screenW, int screenH, bool aspect, int* x0, int* w);
 
 // ---- the settings: "key=value" lines (RetroCE.ini); false (out "") - not there
 bool IniValue(const char* text, const char* key, char* out, int cap);
 
-// ---- the ROMs: a file name (lower case) the NES core takes
+// ---- the ROMs: a file name (lower case) a core takes - .nes (RetroCE.exe); .md .bin .gen .smd .sms .gg (RetroMD.exe)
 bool IsRomName(const char* lowerName);
+bool IsSegaRom(const char* lowerName);
 
 #endif

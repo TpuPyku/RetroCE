@@ -1,6 +1,7 @@
 // test_retroce.cpp - RetroCE's pure parts: the controls (rcontrols.h) and the gamepad's reports decoded (padhid.h)
 // through a made-up HID parser that knows the PXN-9613's layout (PROJECT.md «Геймпад на ГУ»), fed with its reports
 // recorded on the PC (test/pxn9613.txt). test_retroce.bat (run from native\).
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -10,9 +11,9 @@
 
 // ---- the gamepad's map
 
-static VPadState Pad(unsigned long buttons, int hat)
+static RPadState Pad(unsigned long buttons, int hat)
 {
-    VPadState s;
+    RPadState s;
     memset(&s, 0, sizeof(s));
     s.buttons = buttons;
     s.hat = hat;
@@ -26,11 +27,11 @@ static void TestPadMap()
     PadMapDefaults(&m);
     CHECK(m.a == (1UL | 8UL) && m.b == (2UL | 16UL));
     CHECK(m.select == 1UL << 10 && m.start == 1UL << 11);
-    CHECK(m.menu == (1UL << VPAD_HOME | 1UL << 12));
+    CHECK(m.menu == (1UL << RPAD_HOME | 1UL << 12));
     CHECK(ButtonMask("1,4") == 9);
     CHECK(ButtonMask(" 2 , 5 ") == 18);
-    CHECK(ButtonMask("home") == 1UL << VPAD_HOME);
-    CHECK(ButtonMask("home,13") == (1UL << VPAD_HOME | 1UL << 12));
+    CHECK(ButtonMask("home") == 1UL << RPAD_HOME);
+    CHECK(ButtonMask("home,13") == (1UL << RPAD_HOME | 1UL << 12));
     CHECK(ButtonMask("0,32,x") == 0);          // out of 1..31, not a number: nothing
     CHECK(ButtonMask("") == 0);
     bool menu;
@@ -42,22 +43,22 @@ static void TestPadMap()
     CHECK(NesOfPad(m, Pad(0, 0), &menu) == NES_UP);
     CHECK(NesOfPad(m, Pad(0, 3), &menu) == (NES_DOWN | NES_RIGHT));
     CHECK(NesOfPad(m, Pad(0, 6), &menu) == NES_LEFT);
-    VPadState st = Pad(0, -1);
+    RPadState st = Pad(0, -1);
     st.axis[VPA_X] = 100;
     st.axis[VPA_Y] = -100;
     CHECK(NesOfPad(m, st, &menu) == (NES_RIGHT | NES_UP));   // the left stick as the d-pad
-    CHECK(NesOfPad(m, Pad(1UL << VPAD_HOME, -1), &menu) == 0 && menu);
+    CHECK(NesOfPad(m, Pad(1UL << RPAD_HOME, -1), &menu) == 0 && menu);
     CHECK(NesOfPad(m, Pad(1UL << 12 | 1, -1), &menu) == NES_A && menu);
 }
 
 static void TestUnstuck()
 {
-    unsigned long stuck = 1UL << VPAD_HOME | 1;
-    CHECK(Unstuck(&stuck, 1UL << VPAD_HOME | 3) == 2);          // held since the attach: not seen, the new one is
-    CHECK(Unstuck(&stuck, 1UL << VPAD_HOME) == 0 && stuck == 1UL << VPAD_HOME);   // button 1 let go: free
+    unsigned long stuck = 1UL << RPAD_HOME | 1;
+    CHECK(Unstuck(&stuck, 1UL << RPAD_HOME | 3) == 2);          // held since the attach: not seen, the new one is
+    CHECK(Unstuck(&stuck, 1UL << RPAD_HOME) == 0 && stuck == 1UL << RPAD_HOME);   // button 1 let go: free
     CHECK(Unstuck(&stuck, 1) == 1);                               // pressed again: seen
     CHECK(Unstuck(&stuck, 0) == 0 && stuck == 0);
-    CHECK(Unstuck(&stuck, 1UL << VPAD_HOME) == 1UL << VPAD_HOME); // Home let go once: seen from now on
+    CHECK(Unstuck(&stuck, 1UL << RPAD_HOME) == 1UL << RPAD_HOME); // Home let go once: seen from now on
 }
 
 // ---- the touch bars: 800 x 480, the picture 110..689
@@ -133,16 +134,16 @@ static void TestList()
 static void TestPacing()
 {
     unsigned long owed = 0;
-    CHECK(FramesDue(&owed, 16) == 0 && owed == 16000);
-    CHECK(FramesDue(&owed, 1) == 1 && owed == 361);
+    CHECK(FramesDue(&owed, 16, kFrameUs) == 0 && owed == 16000);
+    CHECK(FramesDue(&owed, 1, kFrameUs) == 1 && owed == 361);
     owed = 0;
-    CHECK(FramesDue(&owed, 50) == 3 && owed == 50000 - 3 * kFrameUs);
+    CHECK(FramesDue(&owed, 50, kFrameUs) == 3 && owed == 50000 - 3 * kFrameUs);
     owed = 0;
-    CHECK(FramesDue(&owed, 1000) == kMaxCatchUp && owed < (unsigned long)kFrameUs);   // the rest dropped
+    CHECK(FramesDue(&owed, 1000, kFrameUs) == kMaxCatchUp && owed < (unsigned long)kFrameUs);   // the rest dropped
     owed = 0;
     int n = 0;
     for (int i = 0; i < 1000; i++)
-        n += FramesDue(&owed, 10);              // 10 s: 600.99 frames
+        n += FramesDue(&owed, 10, kFrameUs);              // 10 s: 600.99 frames
     CHECK(n == 600);
 }
 
@@ -177,7 +178,12 @@ static void TestMisc()
     CHECK(IniValue("a=1\r\npad_a = x\r\npad_b=2,5 \r\n", "pad_b", v, 16) && !strcmp(v, "2,5"));
     CHECK(!IniValue("pad_bb=1\n", "pad_b", v, 16) && v[0] == 0);
     CHECK(IsRomName("mario.nes") && IsRomName("a.nes"));
-    CHECK(!IsRomName("nes") && !IsRomName(".nes") && !IsRomName("mario.smd") && !IsRomName("mario.nes.txt"));
+    CHECK(!IsRomName("nes") && !IsRomName(".nes") && !IsRomName("mario.nes.txt") && !IsRomName("a.zip"));
+    CHECK(IsRomName("sonic.md") && IsRomName("s.bin") && IsRomName("s.gen") && IsRomName("s.smd") &&
+          IsRomName("alex.sms") && IsRomName("g.gg"));
+    CHECK(IsSegaRom("sonic.md") && IsSegaRom("alex.sms") && !IsSegaRom("mario.nes") && !IsSegaRom(".md"));
+    unsigned long pal = 0;
+    CHECK(FramesDue(&pal, 20, 20000) == 1 && pal == 0);   // a PAL game's 50 Hz
 }
 
 // ---- the gamepad's reports: a made-up HidP parser of the PXN-9613's layout
@@ -320,9 +326,86 @@ static void TestPadReports()
     CHECK(st.buttons & 1UL << VPAD_HOME);
 }
 
+// ---- the Mega Drive's pad, the players, the slots' shared layout
+
+static void TestMdPad()
+{
+    PadMap m;
+    PadMapDefaults(&m);
+    bool menu;
+    CHECK(MdOfPad(m, Pad(1, -1), &menu) == PMD_A && !menu);
+    CHECK(MdOfPad(m, Pad(2 | 16, -1), &menu) == (PMD_B | PMD_C));
+    CHECK(MdOfPad(m, Pad(8 | 64 | 128, -1), &menu) == (PMD_X | PMD_Y | PMD_Z));
+    CHECK(MdOfPad(m, Pad(1UL << 10 | 1UL << 11, 2), &menu) == (PMD_MODE | PMD_START | PMD_RIGHT));
+    CHECK(MdOfPad(m, Pad(1UL << RPAD_HOME, 6), &menu) == PMD_LEFT && menu);
+    CHECK(MdOfNes(NES_A | NES_B | NES_SELECT | NES_START) == (PMD_A | PMD_B | PMD_C | PMD_START));
+    CHECK(MdOfNes(NES_UP | NES_DOWN | NES_LEFT | NES_RIGHT) == (PMD_UP | PMD_DOWN | PMD_LEFT | PMD_RIGHT));
+    CHECK(MdOfNes(0) == 0);
+}
+
+static void TestPlayers()
+{
+    bool on[4] = { true, true, false, false };
+    int slots[4];
+    CHECK(PadPlayers(on, 2, slots) == 2 && slots[0] == 0 && slots[1] == 1);
+    on[0] = false;   // pad 1 pulled out: pad 2 plays as player 1
+    CHECK(PadPlayers(on, 2, slots) == 1 && slots[0] == 1);
+    on[1] = false;
+    CHECK(PadPlayers(on, 2, slots) == 0);
+    wchar_t n[16];
+    RPadSlotName(0, n);
+    CHECK(!wcscmp(n, L"VestaPad"));
+    RPadSlotName(1, n);
+    CHECK(!wcscmp(n, L"VestaPad2"));
+}
+
+static void TestSlots()   // the recorded reports through two slots: the driver's writer, our reader, two players
+{
+    CHECK(sizeof(RPadShm) == sizeof(VPadShm) && offsetof(RPadShm, st) == offsetof(VPadShm, st) &&
+          offsetof(RPadShm, raw) == offsetof(VPadShm, raw) && sizeof(RPadState) == sizeof(VPadState));
+    PadLayout lay;
+    const char* why;
+    PadLayoutMake(kFake, NULL, &lay, &why);
+    FILE* f = fopen("test\\pxn9613.txt", "r");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    static VPadShm shm[2];
+    VPadShm in[2];
+    memset(shm, 0, sizeof(shm));
+    memset(in, 0, sizeof(in));
+    PadMap m;
+    PadMapDefaults(&m);
+    int n = 0, same = 0, frees = 0;
+    while (NextReport(f)) {
+        int s = n & 1;   // the reports dealt to pad 1 and pad 2 in turn
+        in[s].connected = 1;
+        PadDecode(kFake, lay, s_rep, 10, &in[s].st);
+        VPadPut(&shm[s], in[s]);
+        RPadShm out;
+        bool menu, menu2;
+        if (RPadCopy((const RPadShm*)&shm[s], &out) && out.connected &&
+            NesOfPad(m, out.st, &menu) == NesOfPad(m, *(const RPadState*)&in[s].st, &menu2))
+            same++;
+        n++;
+    }
+    fclose(f);
+    CHECK(same == n && n == 415);
+    in[1].connected = 0;   // pad 2 pulled out: its slot cleared (the driver's reader end)
+    memset(&in[1].st, 0, sizeof(in[1].st));
+    in[1].st.hat = -1;
+    VPadPut(&shm[1], in[1]);
+    RPadShm out;
+    frees = RPadCopy((const RPadShm*)&shm[1], &out) && !out.connected && out.st.buttons == 0 && out.st.hat == -1;
+    CHECK(frees == 1);
+}
+
 int main()
 {
     TestPadMap();
+    TestMdPad();
+    TestPlayers();
+    TestSlots();
     TestUnstuck();
     TestTouch();
     TestGate();

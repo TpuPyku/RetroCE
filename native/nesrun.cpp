@@ -86,14 +86,14 @@ bool NesOpened()
     return s_emu != NULL;
 }
 
-void NesFrame(int pad, bool draw)
+void NesFrame(int pad, int pad2, bool draw)
 {
     if (draw) {
-        s_emu->emulate_frame(pad, 0);
+        s_emu->emulate_frame(pad, pad2);
         s_drawn = true;
     }
     else
-        s_emu->emulate_skip_frame(pad, 0);
+        s_emu->emulate_skip_frame(pad, pad2);
 }
 
 const unsigned char* NesPixels(long* pitch, const unsigned long** rgb)

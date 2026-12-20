@@ -67,7 +67,7 @@ static void LogBytes(const char* what, const unsigned char* b, int n)
 
 static HMODULE   s_self, s_parser;
 static PadHidApi s_api;
-static LONG      s_attached;   // one pad at a time
+static LONG      s_slots[VPAD_SLOTS];   // 1: the slot's pad attached (pad 1, pad 2... in attach order)
 
 static bool ParserLoad()
 {
@@ -94,6 +94,7 @@ static bool ParserLoad()
 struct Pad {
     DWORD           sig;
     HANDLE          dev;
+    int             slot;      // the VestaCore vpad slot (its shared memory), -1 none
     const HidFuncs* funcs;
     PadLayout       lay;
     HANDLE          cancel, thread, map, event;
@@ -143,8 +144,10 @@ static DWORD WINAPI Reader(LPVOID arg)
             break;
         Publish(p, got);
     }
-    Log("reader: ended (%lu), %lu reports", err, p->st.reports);
+    Log("reader: pad %d ended (%lu), %lu reports", p->slot + 1, err, p->st.reports);
     p->st.connected = 0;
+    memset(&p->st.st, 0, sizeof(p->st.st));   // (no stale buttons for the slot's next reader)
+    p->st.st.hat = -1;
     VPadPut(p->shm, p->st);
     SetEvent(p->event);
     return 0;
@@ -161,8 +164,17 @@ static void Free(Pad* p)
     if (p->cancel)
         CloseHandle(p->cancel);
     p->sig = 0;
+    if (p->slot >= 0)
+        InterlockedExchange(&s_slots[p->slot], 0);
     LocalFree(p);
-    InterlockedExchange(&s_attached, 0);
+}
+
+static int SlotTake()   // the first free slot taken; -1: all busy
+{
+    for (int i = 0; i < VPAD_SLOTS; i++)
+        if (!InterlockedExchange(&s_slots[i], 1))
+            return i;
+    return -1;
 }
 
 static bool Checked(HANDLE dev, const HidFuncs* funcs, void* pp, void** notify, const char** why)
@@ -173,15 +185,8 @@ static bool Checked(HANDLE dev, const HidFuncs* funcs, void* pp, void** notify, 
     *why = "HID_FUNCS too short";
     if (funcs->dwCount < sizeof(HidFuncs) || !funcs->getInterruptReport)
         return false;
-    *why = "a pad attached already";
-    if (InterlockedExchange(&s_attached, 1))
-        return false;
     *why = "no hidparse.dll";
-    if (!ParserLoad()) {
-        InterlockedExchange(&s_attached, 0);
-        return false;
-    }
-    return true;
+    return ParserLoad();
 }
 
 static void LogLayout(const PadLayout& lay)
@@ -199,6 +204,7 @@ static Pad* Make(HANDLE dev, const HidFuncs* funcs, const HidDriverSettings* set
     if (!p)
         return NULL;
     p->sig = kCtxSig;
+    p->slot = SlotTake();
     p->dev = dev;
     p->funcs = funcs;
     bool ok = false;
@@ -211,9 +217,9 @@ static Pad* Make(HANDLE dev, const HidFuncs* funcs, const HidDriverSettings* set
         LogLayout(p->lay);
     p->cancel = ok ? CreateEvent(NULL, TRUE, FALSE, NULL) : NULL;
     p->event = p->cancel ? CreateEvent(NULL, FALSE, FALSE, VPAD_EVENT_NAME) : NULL;
-    p->shm = p->event ? VPadPublish(&p->map) : NULL;
+    p->shm = p->event && p->slot >= 0 ? VPadPublishSlot(p->slot, &p->map) : NULL;
     if (ok && !p->shm)
-        *why = "no events or shared memory";
+        *why = p->slot < 0 ? "all pad slots busy" : "no events or shared memory";
     if (!p->shm) {
         Free(p);
         return NULL;
@@ -252,7 +258,7 @@ extern "C" BOOL HIDDeviceAttach(HANDLE dev, const HidFuncs* funcs, const HidDriv
         return FALSE;
     }
     *notify = p;
-    Log("attached");
+    Log("attached: pad %d", p->slot + 1);
     return TRUE;
 }
 
@@ -271,7 +277,7 @@ extern "C" BOOL HIDDeviceNotifications(DWORD msg, WPARAM, void* param)
         return TRUE;
     }
     CloseHandle(p->thread);
-    Log("closed");
+    Log("closed: pad %d", p->slot + 1);
     Free(p);
     return TRUE;
 }

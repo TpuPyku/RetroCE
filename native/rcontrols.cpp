@@ -1,9 +1,8 @@
-// rcontrols.cpp - RetroCE: the controls, the gate, the lists, the pacing, the sound's ring (rcontrols.h)
+// rcontrols.cpp - RetroCE's own code, MIT licence (LICENSE-MIT): the controls, the gate, the lists, the pacing, the sound's ring (rcontrols.h)
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rcontrols.h"
-#include "vaspect.h"
 
 // ---- the gamepad
 
@@ -14,6 +13,13 @@ void PadMapDefaults(PadMap* m)
     m->select = ButtonMask("11");
     m->start = ButtonMask("12");
     m->menu = ButtonMask("home,13");
+    m->mdA = ButtonMask("1");
+    m->mdB = ButtonMask("2");
+    m->mdC = ButtonMask("5");
+    m->mdX = ButtonMask("4");
+    m->mdY = ButtonMask("7");
+    m->mdZ = ButtonMask("8");
+    m->mdMode = ButtonMask("11");
 }
 
 unsigned long ButtonMask(const char* list)
@@ -23,7 +29,7 @@ unsigned long ButtonMask(const char* list)
     while (*p) {
         p += strspn(p, " ,");
         if (!strncmp(p, "home", 4)) {
-            mask |= 1UL << VPAD_HOME;
+            mask |= 1UL << RPAD_HOME;
             p += 4;
             continue;
         }
@@ -31,27 +37,68 @@ unsigned long ButtonMask(const char* list)
         long n = strtol(p, &end, 10);
         if (end == p)
             break;
-        if (n >= 1 && n < VPAD_HOME)
+        if (n >= 1 && n < RPAD_HOME)
             mask |= 1UL << (n - 1);
         p = end;
     }
     return mask;
 }
 
-int NesOfPad(const PadMap& m, const VPadState& s, bool* menu)
+struct ButtonBit { unsigned long PadMap::*field; int bit; };
+
+static int Bits(const PadMap& m, const RPadState& s, const ButtonBit* t, int n, const int* dirs, bool* menu)
 {
-    static const struct { unsigned dir; int nes; } kDirs[] = {
-        { VPD_UP, NES_UP }, { VPD_DOWN, NES_DOWN }, { VPD_LEFT, NES_LEFT }, { VPD_RIGHT, NES_RIGHT },
-    };
-    unsigned long b = s.buttons;
-    int nes = (b & m.a ? NES_A : 0) | (b & m.b ? NES_B : 0) | (b & m.select ? NES_SELECT : 0) |
-              (b & m.start ? NES_START : 0);
-    unsigned d = VPadDirs(s, kStickDead);
+    int out = 0;
+    for (int i = 0; i < n; i++)
+        if (s.buttons & m.*t[i].field)
+            out |= t[i].bit;
+    unsigned d = RPadDirs(s, kStickDead);
     for (int i = 0; i < 4; i++)
-        if (d & kDirs[i].dir)
-            nes |= kDirs[i].nes;
-    *menu = (b & m.menu) != 0;
-    return nes;
+        if (d & 1 << i)   // (RPD_UP, DOWN, LEFT, RIGHT)
+            out |= dirs[i];
+    *menu = (s.buttons & m.menu) != 0;
+    return out;
+}
+
+int NesOfPad(const PadMap& m, const RPadState& s, bool* menu)
+{
+    static const ButtonBit kNes[] = {
+        { &PadMap::a, NES_A }, { &PadMap::b, NES_B }, { &PadMap::select, NES_SELECT }, { &PadMap::start, NES_START },
+    };
+    static const int kDirs[4] = { NES_UP, NES_DOWN, NES_LEFT, NES_RIGHT };
+    return Bits(m, s, kNes, 4, kDirs, menu);
+}
+
+int MdOfPad(const PadMap& m, const RPadState& s, bool* menu)
+{
+    static const ButtonBit kMd[] = {
+        { &PadMap::mdA, PMD_A }, { &PadMap::mdB, PMD_B }, { &PadMap::mdC, PMD_C }, { &PadMap::mdX, PMD_X },
+        { &PadMap::mdY, PMD_Y }, { &PadMap::mdZ, PMD_Z }, { &PadMap::mdMode, PMD_MODE }, { &PadMap::start, PMD_START },
+    };
+    static const int kDirs[4] = { PMD_UP, PMD_DOWN, PMD_LEFT, PMD_RIGHT };
+    return Bits(m, s, kMd, 8, kDirs, menu);
+}
+
+int PadPlayers(const bool* on, int nslots, int* slots)
+{
+    int n = 0;
+    for (int i = 0; i < nslots; i++)
+        if (on[i])
+            slots[n++] = i;
+    return n;
+}
+
+int MdOfNes(int nes)
+{
+    static const struct { int nes, md; } kMap[] = {
+        { NES_A, PMD_A }, { NES_B, PMD_B }, { NES_SELECT, PMD_C }, { NES_START, PMD_START }, { NES_UP, PMD_UP },
+        { NES_DOWN, PMD_DOWN }, { NES_LEFT, PMD_LEFT }, { NES_RIGHT, PMD_RIGHT },
+    };
+    int md = 0;
+    for (int i = 0; i < 8; i++)
+        if (nes & kMap[i].nes)
+            md |= kMap[i].md;
+    return md;
 }
 
 unsigned long Unstuck(unsigned long* stuck, unsigned long buttons)
@@ -162,15 +209,15 @@ int ListTop(int sel, int n, int rows, int top)
 
 // ---- the pacing
 
-int FramesDue(unsigned long* owedUs, unsigned long dtMs)
+int FramesDue(unsigned long* owedUs, unsigned long dtMs, unsigned long frameUs)
 {
     *owedUs += dtMs * 1000;
-    int n = (int)(*owedUs / kFrameUs);
+    int n = (int)(*owedUs / frameUs);
     if (n > kMaxCatchUp) {
-        *owedUs %= kFrameUs;
+        *owedUs %= frameUs;
         return kMaxCatchUp;
     }
-    *owedUs -= n * kFrameUs;
+    *owedUs -= n * frameUs;
     return n;
 }
 
@@ -211,7 +258,8 @@ int SRingTake(SRing* r, short* out, int n)
 
 void PictureRect(int screenW, int screenH, bool aspect, int* x0, int* w)
 {
-    *w = PxAspX(screenH * 4 / 3, aspect);
+    int w43 = screenH * 4 / 3;
+    *w = aspect ? (w43 * 2 * 415 + 459) / (2 * 459) : w43;
     *x0 = (screenW - *w) / 2;
 }
 
@@ -251,8 +299,25 @@ bool IniValue(const char* text, const char* key, char* out, int cap)
     return false;
 }
 
+static bool EndsWith(const char* s, const char* const* ends, int n)
+{
+    size_t len = strlen(s);
+    for (int i = 0; i < n; i++) {
+        size_t e = strlen(ends[i]);
+        if (len > e && !strcmp(s + len - e, ends[i]))
+            return true;
+    }
+    return false;
+}
+
+bool IsSegaRom(const char* lowerName)
+{
+    static const char* const kSega[] = { ".md", ".bin", ".gen", ".smd", ".sms", ".gg" };
+    return EndsWith(lowerName, kSega, 6);
+}
+
 bool IsRomName(const char* lowerName)
 {
-    size_t n = strlen(lowerName);
-    return n > 4 && !strcmp(lowerName + n - 4, ".nes");
+    static const char* const kNes[] = { ".nes" };
+    return EndsWith(lowerName, kNes, 1) || IsSegaRom(lowerName);
 }

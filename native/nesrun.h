@@ -9,7 +9,7 @@ enum { kNesRate = 22050, kNesW = 256, kNesH = 240, kNesTop = 8, kNesRows = 224, 
 bool NesOpen(const wchar_t* path, char* err, int errCap);   // false: err says why (no file, too big, the core's word)
 void NesClose();
 bool NesOpened();
-void NesFrame(int pad, bool draw);   // one frame (draw false: the picture skipped - a slow unit catching up)
+void NesFrame(int pad, int pad2, bool draw);   // one frame, the two players' pads (draw false: the picture skipped - a slow unit catching up)
 // The picture of the last drawn frame: the rows' palette indices (pitch apart, 256 wide, kNesH rows from the top)
 // and the 0x00RRGGBB of each index; NULL - none drawn yet
 const unsigned char* NesPixels(long* pitch, const unsigned long** rgb);

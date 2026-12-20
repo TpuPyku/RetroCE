@@ -1,4 +1,7 @@
-﻿// retroce.cpp - RetroCE: NES games (QuickNES) on the Lada Vesta's head unit, a VestaHome add-on with its own window.
+﻿// retroce.cpp - RetroCE's own code, MIT licence (LICENSE-MIT). NES and Sega games on the Lada Vesta's head unit, a
+// VestaHome add-on with its own window. Built twice: RetroCE.exe - the add-on, the list, the NES (with QuickNES and
+// VestaCore: GPL as a whole) - and RetroMD.exe (RETRO_MD: the Sega consoles with PicoDrive, under its non-commercial
+// licence), which RetroCE.exe starts for a Sega game: the cores' licences do not mix in one program.
 // The player's own ROMs from the cards (ROMs folders), a USB gamepad through our driver VestaPad.dll (VestaCore vpad;
 // RetroCE writes its registry key at every start: the unit forgets the registry each boot), the touch bars beside the
 // picture. For the back seats, driving too (the user 2026-12-20): no speed gate, no steering wheel, no wheel keys (the
@@ -10,13 +13,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "nesrun.h"
-#include "rcontrols.h"
+#include "rcore.h"
+#include "rpad.h"
 #include "sndout.h"
+#ifndef RETRO_MD
 #include "vhap.h"
 #include "vlogdir.h"
 #include "vlogfile.h"
-#include "vpad.h"
+#endif
 #ifndef UNDER_CE
 #include "pcpad.h"
 #endif
@@ -27,17 +31,50 @@ enum { kW = 800, kH = 480, kIdleMs = 33 };
 
 static wchar_t s_exeDir[MAX_PATH];
 
+// ---- the two programs: RetroCE.exe starts RetroMD.exe for a Sega game (/child <its window> /path <the ROM>); the
+// child hands it its log lines and the voice channel (WM_COPYDATA kRelay: "log\t...", "voice\ton=N"), RetroCE.exe tells
+// it to show or hide (kMsgShow, wParam 1 / 0); the child's exit code: back to the list, or the end of both.
+enum { kRelay = 0x524D4431, kMsgShow = WM_APP + 1, kExitList = 0, kExitQuit = 2 };
+static HWND   s_wnd;
+static int    s_exitCode = kExitList;
+#ifdef RETRO_MD
+static const wchar_t kClass[] = L"RetroMD_Wnd";
+static HWND   s_parent;
+
+static void Relay(const wchar_t* text)
+{
+    if (!s_parent || !IsWindow(s_parent))
+        return;
+    COPYDATASTRUCT cd;
+    cd.dwData = kRelay;
+    cd.cbData = (DWORD)(wcslen(text) + 1) * sizeof(wchar_t);
+    cd.lpData = (void*)text;
+    SendMessage(s_parent, WM_COPYDATA, (WPARAM)s_wnd, (LPARAM)&cd);
+}
+#else
+static const wchar_t kClass[] = L"RetroCE_Wnd";
+static HANDLE s_child;   // RetroMD.exe running a Sega game
+#endif
+
 static void LogLine(const char* text)
 {
 #ifdef UNDER_CE
     if (GetFileAttributes(L"\\SDMMC\\VestaLogs.on") == 0xFFFFFFFF)
         return;
 #endif
-    wchar_t dir[MAX_PATH], w[400];
+    wchar_t w[400];
     MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 400);
     w[399] = 0;
+#ifdef RETRO_MD
+    wchar_t r[420];
+    _snwprintf(r, 420, L"log\tRetroMD: %s", w);
+    r[419] = 0;
+    Relay(r);
+#else
+    wchar_t dir[MAX_PATH];
     if (LogDir(dir, s_exeDir))
         VLogAppend(dir, L"RetroCE", w, 256 * 1024);
+#endif
 }
 
 static void Log(const char* fmt, ...)
@@ -85,14 +122,14 @@ static unsigned long IniButtons(const char* key, unsigned long dflt)
 
 enum Screen { SC_PICK, SC_NOROM, SC_GAME };
 
-static HWND      s_wnd;
 static HDC       s_mem;
 static HBITMAP   s_bmp;
 static DWORD*    s_px;               // the 800 x 480 picture, 0x00RRGGBB, top-down
 static HFONT     s_big, s_mid, s_small, s_btn;
 static Screen    s_scr;
 static bool      s_shown, s_aspect;
-static int       s_x0, s_pw;         // the NES picture on the screen
+static int       s_x0, s_pw;         // the game's picture on the screen
+static int       s_picW, s_picH;     // the game's own picture's size (the maps made for it)
 static short     s_xmap[kW], s_ymap[kH];
 static GateState s_gate;
 static bool      s_saidNo, s_running;
@@ -108,12 +145,12 @@ static bool     s_touchMenu;
 static int      s_keyNes;            // (the PC) the keyboard's
 static bool     s_keyMenu;
 static ListKeys s_list;
-static bool     s_padWas;            // the pad attached (the log, the hint)
-static VPadShm  s_pad;
+static RPadShm  s_pads[RPAD_PLAYERS]; // pad 1, pad 2 (the driver's slots in attach order)
+static bool     s_padOn[RPAD_PLAYERS];
 
 // the ROMs
 enum { kMaxRoms = 256 };
-struct Rom { wchar_t path[MAX_PATH]; wchar_t name[64]; };
+struct Rom { wchar_t path[MAX_PATH]; wchar_t name[64]; bool sega; };
 static Rom* s_roms;
 static int  s_nroms, s_sel, s_top, s_rom = -1;
 static wchar_t s_save[MAX_PATH];     // the game's saves: <ROM's folder>saves\<name> (+ .sav / .st0)
@@ -132,9 +169,11 @@ static bool  s_sndOn = true, s_voiceOn;
 static DWORD s_emuUs, s_drawUs, s_frames, s_since;
 
 // VestaHome
+#ifndef RETRO_MD
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.1", Receive };
+static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.2", Receive };
 static LRESULT   s_reply;
+#endif
 
 // the PC's tries
 #ifndef UNDER_CE
@@ -183,6 +222,7 @@ static void AddRom(const wchar_t* dir, const wchar_t* file)
     if (!IsRomName(lower) || s_nroms >= kMaxRoms)
         return;
     Rom& r = s_roms[s_nroms++];
+    r.sega = IsSegaRom(lower);
     _snwprintf(r.path, MAX_PATH, L"%s%s", dir, file);
     r.path[MAX_PATH - 1] = 0;
     wcsncpy(r.name, file, 63);
@@ -251,38 +291,57 @@ static void SavePath(const Rom& r)   // <the ROM's folder>saves\<name>, the fold
 
 // ---- the picture
 
-static void Scale()   // the screen's columns and rows to the NES's
+static void Scale(int w, int h)   // the screen's columns and rows to the game picture's (w x h)
 {
     PictureRect(kW, kH, s_aspect, &s_x0, &s_pw);
+    s_picW = w;
+    s_picH = h;
     for (int x = 0; x < s_pw; x++)
-        s_xmap[x] = (short)((x * 2 + 1) * kNesW / (s_pw * 2));
+        s_xmap[x] = (short)((x * 2 + 1) * w / (s_pw * 2));
     for (int y = 0; y < kH; y++)
-        s_ymap[y] = (short)((y * 2 + 1) * kNesRows / (kH * 2) + kNesTop);
+        s_ymap[y] = (short)((y * 2 + 1) * h / (kH * 2));
 }
 
 static void Fill(int x, int y, int w, int h, DWORD c);
 
-static void DrawNes()
+static void Row8(DWORD* row, const unsigned char* line, const unsigned long* pal)   // palette indices (the NES)
 {
-    long pitch;
-    const unsigned long* rgb;
-    const unsigned char* src = NesPixels(&pitch, &rgb);
+    for (int x = 0; x < s_pw; x++)
+        row[x] = pal[line[s_xmap[x]]];
+}
+
+static void Row16(DWORD* row, const unsigned short* line)   // RGB565 (the Sega) to 0x00RRGGBB
+{
+    for (int x = 0; x < s_pw; x++) {
+        DWORD v = line[s_xmap[x]];
+        row[x] = (v & 0xF800) << 8 | (v & 0xE000) << 3 | (v & 0x07E0) << 5 | (v & 0x0600) >> 1 | (v & 0x1F) << 3 |
+                 (v & 0x1C) >> 2;
+    }
+}
+
+static void DrawPic()
+{
+    CorePic p;
 #ifndef UNDER_CE
     GdiFlush();
 #endif
-    if (!src) {
+    if (!CorePicture(&p)) {
         Fill(s_x0, 0, s_pw, kH, 0);
         return;
     }
+    if (p.w != s_picW || p.h != s_picH)
+        Scale(p.w, p.h);
     for (int y = 0; y < kH; y++) {
         DWORD* row = s_px + y * kW + s_x0;
         if (y && s_ymap[y] == s_ymap[y - 1]) {
             memcpy(row, row - kW, s_pw * 4);
             continue;
         }
-        const unsigned char* line = src + s_ymap[y] * pitch;
-        for (int x = 0; x < s_pw; x++)
-            row[x] = rgb[line[s_xmap[x]]];
+        const unsigned char* line = (const unsigned char*)p.px + s_ymap[y] * p.pitch;
+        if (p.pal)
+            Row8(row, line, p.pal);
+        else
+            Row16(row, (const unsigned short*)line);
     }
 }
 
@@ -362,7 +421,7 @@ static void Bars()   // the touch bars beside the picture (drawn when changed)
     ArrowButton(s_x0 / 2, h * 2, s_x0 - s_x0 / 2, h, 1, 0, 0x404040);
     ArrowButton(0, h * 3, s_x0, h, 0, 1, 0x404040);
     Button(rx, 0, rw, h, L"Старт", 0x404040, s_btn);
-    Button(rx, h, rw, h, L"Выбор", 0x404040, s_btn);
+    Button(rx, h, rw, h, CoreSelectName(), 0x404040, s_btn);
     Button(rx, h * 2, rw, h, L"B", 0x7A2A10, s_mid);
     Button(rx, h * 3, rw, h, L"A", 0x7A2A10, s_mid);
 }
@@ -422,8 +481,13 @@ static void VoiceChannel(bool on)
     HWND h = FindWindow(NULL, L"RadioCommWindow");
     if (h)
         PostMessage(h, 0x101D, on ? 1 : 0, 0);
+#ifdef RETRO_MD
+    else
+        Relay(on ? L"voice\ton=1" : L"voice\ton=0");
+#else
     else if (s_addon.vh && IsWindow(s_addon.vh))
         VhapSend(s_addon.vh, s_wnd, L"voice\ton=%d", on ? 1 : 0);
+#endif
 }
 
 static void Sound(bool live)
@@ -438,29 +502,51 @@ static void Sound(bool live)
 
 // ---- the input: the pad, the touch, the keyboard
 
-static unsigned long s_stuck;      // the pad's buttons down since it came (Unstuck)
+static unsigned long s_stuck[RPAD_PLAYERS];   // each pad's buttons down since it came (Unstuck)
 
-static void PadRead()   // the pad's state; attached / gone logged once each
+static void PadRead()   // the pads' states; attached / gone logged once each
 {
-    bool now = VPadRead(&s_pad);
-    if (now != s_padWas) {
-        s_padWas = now;
-        s_stuck = now ? s_pad.st.buttons : 0;
-        if (now)
-            Log("pad: %04lX:%04lX, %lu reports, buttons down %08lX", s_pad.vid, s_pad.pid, s_pad.reports, s_stuck);
-        else
-            Log("pad: none");
+    for (int i = 0; i < RPAD_PLAYERS; i++) {
+        RPadShm& p = s_pads[i];
+        bool now = RPadRead(i, &p);
+        if (now != s_padOn[i]) {
+            s_padOn[i] = now;
+            s_stuck[i] = now ? p.st.buttons : 0;
+            if (now)
+                Log("pad %d: %04lX:%04lX, %lu reports, buttons down %08lX", i + 1, p.vid, p.pid, p.reports, s_stuck[i]);
+            else
+                Log("pad %d: none", i + 1);
+        }
+        p.st.buttons = now ? Unstuck(&s_stuck[i], p.st.buttons) : 0;
     }
-    s_pad.st.buttons = Unstuck(&s_stuck, s_pad.st.buttons);
 }
 
-static int Input(bool* menu)
+static int PadCount()
+{
+    int n = 0;
+    for (int i = 0; i < RPAD_PLAYERS; i++)
+        n += s_padOn[i] ? 1 : 0;
+    return n;
+}
+
+// The lists' NES bits (any pad, the touch, the keyboard); game: the players' pads in the system's bits - the pads
+// attached in slot order (one left in slot 2 is player 1), the touch bars and the keyboard player 1's
+static int Input(bool* menu, int* game)
 {
     PadRead();
-    bool padMenu = false;
-    int nes = s_padWas ? NesOfPad(s_map, s_pad.st, &padMenu) : 0;
-    *menu = padMenu || s_touchMenu || s_keyMenu;
-    return nes | s_touchNes | s_keyNes;
+    int nes = s_touchNes | s_keyNes;
+    *menu = s_touchMenu || s_keyMenu;
+    game[0] = CoreOfNes(nes);
+    game[1] = 0;
+    int slots[RPAD_PLAYERS], n = PadPlayers(s_padOn, RPAD_PLAYERS, slots);
+    for (int i = 0; i < n; i++) {
+        bool m = false;
+        const RPadState& st = s_pads[slots[i]].st;
+        nes |= NesOfPad(s_map, st, &m);
+        game[i] |= CorePad(s_map, st, &m);
+        *menu = *menu || m;
+    }
+    return nes;
 }
 
 // ---- the screens: the ROMs, none, the gate's pause, the menu
@@ -477,8 +563,12 @@ static void Notice(const wchar_t* title, const wchar_t* text)   // a screen of a
 
 static void PadHint(int y)
 {
-    Text(s_padWas ? L"Геймпад подключён" : L"Геймпад не найден: вставьте его в USB ГУ (уже вставлен — выньте и "
-         L"вставьте снова)", 20, y, kW - 40, 30, s_small, s_padWas ? RGB(140, 255, 160) : RGB(180, 180, 180),
+    int n = PadCount();
+    wchar_t t[40];
+    _snwprintf(t, 40, L"Геймпадов: %d (второй — игрок 2)", n);
+    t[39] = 0;
+    Text(n > 1 ? t : n ? L"Геймпад подключён" : L"Геймпад не найден: вставьте его в USB ГУ (уже вставлен — выньте и "
+         L"вставьте снова)", 20, y, kW - 40, 30, s_small, n ? RGB(140, 255, 160) : RGB(180, 180, 180),
          DT_CENTER | DT_TOP | DT_SINGLELINE);
 }
 
@@ -502,7 +592,8 @@ static void DrawPick()
 
 static void DrawNoRom()
 {
-    Notice(L"Нет игр", L"Положите свои игры NES (*.nes) в папку ROMs на карте памяти или USB-диске "
+    Notice(L"Нет игр", L"Положите свои игры NES (*.nes) или Sega (*.md, *.bin, *.gen, *.smd, *.sms, *.gg) в папку "
+           L"ROMs на карте памяти или USB-диске "
            L"(\\SDMemory\\ROMs, \\USBDevice\\ROMs) и откройте снова");
     PadHint(kH - 40);
 }
@@ -514,8 +605,8 @@ static void DrawPause()
         { L"Вы пассажир?", L"Игра — для пассажиров. Водителю нельзя играть и смотреть на экран во время движения: "
                            L"это опасно и запрещено ПДД" },
     };
-    if (NesOpened())
-        DrawNes();
+    if (CoreOpened())
+        DrawPic();
     Fill(0, 0, s_x0, kH, 0);
     Fill(s_x0 + s_pw, 0, kW - s_x0 - s_pw, kH, 0);
     Veil(0, 0, kW, kH);
@@ -534,8 +625,8 @@ static void DrawPause()
         Button(8, 360, 160, 112, L"Нет", 0x8A2020, s_big);
         Button(kW - 168, 360, 160, 112, L"Да", 0x208A30, s_big);
     }
-    Text(L"Геймпад USB. "
-         L"На экране: крестовина слева, A, B, «Старт», «Выбор» справа, «Меню» — сохранить, загрузить, выйти",
+    Text(L"Геймпады USB: первый — игрок 1, второй — игрок 2. На экране: крестовина слева, A, B, «Старт», «Выбор» "
+         L"(у Sega — C) справа, «Меню» — сохранить, загрузить, выйти",
          60, 262, kW - 120, 90, s_small, RGB(200, 200, 200), DT_CENTER | DT_TOP | DT_WORDBREAK);
 }
 
@@ -546,13 +637,13 @@ enum { kMenuX = 230, kMenuY = 40, kMenuW = 340, kMenuH = 58 };
 
 static void DrawMenu()
 {
-    DrawNes();
+    DrawPic();
     Veil(s_x0, 0, s_pw, kH);
     Veil(s_x0, 0, s_pw, kH);
     s_barsDirty = true;
     Bars();
     for (int i = 0; i < kMenuItems; i++) {
-        bool off = i == MI_LOAD && !NesHasState(s_save);
+        bool off = i == MI_LOAD && !CoreHasState(s_save);
         Button(kMenuX, kMenuY + i * kMenuH, kMenuW, kMenuH, kMenuText[i], i == s_menuSel ? 0x2A5A90 : 0x303030,
                s_mid);
         if (off)
@@ -567,14 +658,54 @@ static void DrawMenu()
 
 static void SaveBattery()
 {
-    if (NesOpened() && NesSaveBattery(s_save))
+    if (CoreOpened() && CoreSaveBattery(s_save))
         Log("saved the battery memory");
 }
+
+#ifndef RETRO_MD
+static void StartChild(int i)   // a Sega game: RetroMD.exe beside us runs it
+{
+    wchar_t exe[MAX_PATH], args[MAX_PATH + 80];
+    PROCESS_INFORMATION pi;
+#ifdef UNDER_CE
+    _snwprintf(exe, MAX_PATH, L"%sRetroMD.exe", s_exeDir);
+    _snwprintf(args, MAX_PATH + 80, L"/child %08X /path %s", (unsigned)(UINT_PTR)s_wnd, s_roms[i].path);
+    BOOL ok = CreateProcess(exe, args, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi);
+#else
+    STARTUPINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    _snwprintf(exe, MAX_PATH, L"%sRetroMDPC.exe", s_exeDir);
+    _snwprintf(args, MAX_PATH + 80, L"\"%s\"%s%s%s /child %08X /path %s", exe, s_pcYes ? L" /yes" : L"",
+               s_pcBg ? L" /bg" : L"", s_aspect ? L" /aspect" : L"", (unsigned)(UINT_PTR)s_wnd, s_roms[i].path);
+    BOOL ok = CreateProcess(exe, args, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+#endif
+    args[MAX_PATH + 79] = 0;
+    if (!ok) {
+        Log("child: %S not started (%lu)", exe, GetLastError());
+        Notice(L"Игра не открылась", L"Нет RetroMD.exe рядом с RetroCE.exe");
+        Blit();
+        Sleep(2000);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    s_child = pi.hProcess;
+    s_rom = i;
+    Sound(false);
+    Log("child: %S", s_roms[i].path);
+}
+#endif
 
 static void StartRom(int i)
 {
     char err[120];
-    if (!NesOpen(s_roms[i].path, err, sizeof(err))) {
+#ifndef RETRO_MD
+    if (s_roms[i].sega) {
+        StartChild(i);
+        return;
+    }
+#endif
+    if (!CoreOpen(s_roms[i].path, err, sizeof(err))) {
         Log("rom %S: %s", s_roms[i].path, err);
         Notice(L"Игра не открылась", s_roms[i].name);
         Blit();
@@ -583,8 +714,8 @@ static void StartRom(int i)
     }
     s_rom = i;
     SavePath(s_roms[i]);
-    NesLoadBattery(s_save);
-    Log("rom %S, battery %d", s_roms[i].path, NesHasBattery() ? 1 : 0);
+    CoreLoadBattery(s_save);
+    Log("rom %S, battery %d", s_roms[i].path, CoreHasBattery() ? 1 : 0);
     s_scr = SC_GAME;
     s_menu = false;
     s_barsDirty = true;
@@ -594,15 +725,19 @@ static void StartRom(int i)
 #endif
 }
 
+static void Quit();
+
 static void EndRom()
 {
     SaveBattery();
-    NesClose();
+    CoreClose();
     s_rom = -1;
     s_scr = s_nroms ? SC_PICK : SC_NOROM;
+#ifdef RETRO_MD
+    Quit();   // (the child: back to RetroCE.exe's list - kExitList)
+#endif
 }
 
-static void Quit();
 static void Answer(bool yes);
 
 static void MenuDo(int item)
@@ -610,18 +745,18 @@ static void MenuDo(int item)
     s_note = NULL;
     switch (item) {
     case MI_CONTINUE: s_menu = false; s_barsDirty = true; break;
-    case MI_SAVE:     s_note = NesSaveState(s_save) ? L"Игра сохранена" : L"Не сохранилось"; break;
+    case MI_SAVE:     s_note = CoreSaveState(s_save) ? L"Игра сохранена" : L"Не сохранилось"; break;
     case MI_LOAD:
-        if (NesHasState(s_save)) {
-            bool ok = NesLoadState(s_save);
+        if (CoreHasState(s_save)) {
+            bool ok = CoreLoadState(s_save);
             s_menu = !ok;
             s_note = ok ? NULL : L"Не загрузилось";
             s_barsDirty = true;
         }
         break;
-    case MI_RESET:    NesReset(); s_menu = false; s_barsDirty = true; break;
+    case MI_RESET:    CoreReset(); s_menu = false; s_barsDirty = true; break;
     case MI_OTHER:    EndRom(); break;
-    default:          Quit(); break;
+    default:          s_exitCode = kExitQuit; Quit(); break;
     }
     Log("menu: %d", item);
 }
@@ -687,12 +822,12 @@ static void CountFrame(DWORD emuUs, DWORD drawUs)   // the log: frames a second,
     s_since = now;
 }
 
-static void RunFrames(int n, int nes)   // n NES frames, the last one drawn; their sound into the ring
+static void RunFrames(int n, const int* game)   // n frames, the last one drawn; their sound into the ring
 {
     static short snd[2048];
     for (int i = 0; i < n; i++) {
-        NesFrame(nes, i == n - 1);
-        int got = NesSamples(snd, 2048);
+        CoreFrame(game[0], game[1], i == n - 1);
+        int got = CoreSamples(snd, 2048);
         SndLock();
         if (SRingCount(&s_ring) < kRingLen / 2)   // (more than ~90 ms queued: this frame's dropped - no lag)
             SRingPut(&s_ring, snd, got);
@@ -700,19 +835,20 @@ static void RunFrames(int n, int nes)   // n NES frames, the last one drawn; the
     }
 }
 
-static void Play(int dtMs, int nes)
+static void Play(int dtMs, const int* game)
 {
     static unsigned long owed;
-    int n = FramesDue(&owed, dtMs);
+    unsigned long frameUs = CoreFrameUs();
+    int n = FramesDue(&owed, dtMs, frameUs);
     if (!n) {
-        DWORD rest = (kFrameUs - owed) / 1000;
+        DWORD rest = (frameUs - owed) / 1000;
         Sleep(rest > 1 ? rest - 1 : 1);
         return;
     }
     DWORD t0 = Us();
-    RunFrames(n, nes);
+    RunFrames(n, game);
     DWORD t1 = Us();
-    DrawNes();
+    DrawPic();
     Bars();
     Blit();
     CountFrame(t1 - t0, Us() - t1);
@@ -743,7 +879,8 @@ static void MenuFrame(int nes, bool menuKey, int dtMs)
 static void GameFrame(int dtMs)
 {
     bool menuKey;
-    int nes = Input(&menuKey);
+    int game[RPAD_PLAYERS];
+    int nes = Input(&menuKey, game);
     s_running = GateStep(&s_gate, dtMs) && InFront();
     if (!s_running) {
         Paused(nes, menuKey, dtMs);
@@ -763,21 +900,50 @@ static void GameFrame(int dtMs)
     }
     s_list.last = nes | (menuKey ? 0x100 : 0);
     Sound(true);
-    Play(dtMs, nes);
+    Play(dtMs, game);
 }
+
+#ifndef RETRO_MD
+static void ChildFrame()   // RetroMD.exe runs a Sega game: its end awaited (back to the list, or the end of both)
+{
+    if (WaitForSingleObject(s_child, 0) != WAIT_OBJECT_0) {
+        Sleep(kIdleMs * 2);
+        return;
+    }
+    DWORD code = kExitList;
+    GetExitCodeProcess(s_child, &code);
+    CloseHandle(s_child);
+    s_child = NULL;
+    s_rom = -1;
+    Log("child: ended (%lu)", code);
+    if (code == kExitQuit) {
+        Quit();
+        return;
+    }
+    if (s_shown)
+        SetForegroundWindow(s_wnd);
+}
+#endif
 
 static void Frame()
 {
     DWORD now = GetTickCount();
     int dtMs = s_last ? (int)(now - s_last) : kIdleMs;
     s_last = now;
-    if (s_scr == SC_GAME && NesOpened()) {
+#ifndef RETRO_MD
+    if (s_child) {
+        ChildFrame();
+        return;
+    }
+#endif
+    if (s_scr == SC_GAME && CoreOpened()) {
         GameFrame(dtMs);
         return;
     }
     Sound(false);
     bool menuKey;
-    int nes = Input(&menuKey);
+    int game[RPAD_PLAYERS];
+    int nes = Input(&menuKey, game);
     if (s_scr == SC_PICK) {
         PickStep(nes, menuKey, dtMs);
         if (s_scr == SC_PICK)
@@ -791,6 +957,7 @@ static void Frame()
 
 // ---- the window and VestaHome
 
+#ifndef RETRO_MD
 static void Send(const wchar_t* fmt, ...)
 {
     va_list a;
@@ -798,6 +965,17 @@ static void Send(const wchar_t* fmt, ...)
     VhapSendV(s_addon.vh, s_addon.self, fmt, a);
     va_end(a);
 }
+
+static void ChildShow(bool on)   // VestaHome shows or hides us: the same to RetroMD.exe's game (in front of us)
+{
+    HWND c = s_child ? FindWindow(L"RetroMD_Wnd", NULL) : NULL;
+    if (!c)
+        return;
+    PostMessage(c, kMsgShow, on ? 1 : 0, 0);
+    if (on)
+        SetForegroundWindow(c);
+}
+#endif
 
 static void Show(bool on)
 {
@@ -823,6 +1001,9 @@ static void Show(bool on)
         GateAnswer(&s_gate, s_pcYes);
 #endif
     }
+#ifndef RETRO_MD
+    ChildShow(on);
+#endif
 }
 
 static void Shutdown()
@@ -834,11 +1015,25 @@ static void Shutdown()
     SaveBattery();
     Sound(false);
     SndClose();
-#ifndef UNDER_CE
+#if !defined(UNDER_CE) && !defined(RETRO_MD)
     PcPadStop();
 #endif
+#ifndef RETRO_MD
+    if (s_child) {   // VestaHome ends us: the child's game saved and ended too
+        HWND c = FindWindow(L"RetroMD_Wnd", NULL);
+        if (c)
+            PostMessage(c, WM_CLOSE, 0, 0);
+        DWORD t0 = GetTickCount();   // (its last log lines come as sent messages: taken while waiting)
+        while (GetTickCount() - t0 < 3000 &&
+               MsgWaitForMultipleObjects(1, &s_child, FALSE, 100, QS_ALLINPUT) != WAIT_OBJECT_0) {
+            MSG m;
+            while (PeekMessage(&m, NULL, 0, 0, PM_REMOVE))
+                DispatchMessage(&m);
+        }
+    }
     if (s_addon.vh && IsWindow(s_addon.vh))
         Send(L"back");
+#endif
     Log("end");
 }
 
@@ -852,6 +1047,27 @@ static void Answer(bool yes)
 {
     GateAnswer(&s_gate, yes);
     s_saidNo = !yes;
+}
+
+#ifndef RETRO_MD
+static bool FromChild(LPARAM lp)   // RetroMD.exe's relay: its log lines, the voice channel
+{
+    const COPYDATASTRUCT* cd = (const COPYDATASTRUCT*)lp;
+    if (!cd || cd->dwData != kRelay || !cd->lpData || cd->cbData < sizeof(wchar_t))
+        return false;
+    wchar_t t[420];
+    size_t n = cd->cbData / sizeof(wchar_t);
+    n = n < 419 ? n : 419;
+    memcpy(t, cd->lpData, n * sizeof(wchar_t));
+    t[n] = 0;
+    if (!wcsncmp(t, L"log\t", 4)) {
+        char a[420];
+        WideCharToMultiByte(CP_UTF8, 0, t + 4, -1, a, sizeof(a), NULL, NULL);
+        LogLine(a);
+    } else if (!wcsncmp(t, L"voice\ton=", 9)) {
+        VoiceChannel(t[9] == L'1');
+    }
+    return true;
 }
 
 static void Receive(const wchar_t* cmd)
@@ -868,6 +1084,7 @@ static void Receive(const wchar_t* cmd)
         Show(false);
     }
 }
+#endif
 
 static bool ExitTap(int x, int y)
 {
@@ -877,6 +1094,7 @@ static bool ExitTap(int x, int y)
 static void PickTap(int x, int y)
 {
     if (ExitTap(x, y)) {
+        s_exitCode = kExitQuit;
         Quit();
         return;
     }
@@ -896,9 +1114,10 @@ static void PickTap(int x, int y)
 
 static void PauseTap(int x, int y)
 {
-    if (ExitTap(x, y))
+    if (ExitTap(x, y)) {
+        s_exitCode = kExitQuit;
         Quit();
-    else if (s_gate.gate == GATE_ASK && y > 360 && x < 168)
+    } else if (s_gate.gate == GATE_ASK && y > 360 && x < 168)
         Answer(false);
     else if (s_gate.gate == GATE_ASK && y > 360 && x > kW - 168)
         Answer(true);
@@ -963,13 +1182,22 @@ static void PcKey(WPARAM k, bool down, LPARAM lp)
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+#ifdef RETRO_MD
+    if (msg == kMsgShow) {
+        Show(wp != 0);
+        return 0;
+    }
+#else
     if (msg == WM_COPYDATA) {
+        if (FromChild(lp))
+            return TRUE;
         s_reply = TRUE;
         VhapAddonMsg(&s_addon, msg, wp, lp);
         return s_reply;
     }
     if (VhapAddonMsg(&s_addon, msg, wp, lp))
         return 0;
+#endif
     switch (msg) {
     case WM_LBUTTONDOWN:
         TouchDown((short)LOWORD(lp), (short)HIWORD(lp));
@@ -1038,6 +1266,14 @@ static void Settings()
     s_map.select = IniButtons("pad_select", s_map.select);
     s_map.start = IniButtons("pad_start", s_map.start);
     s_map.menu = IniButtons("pad_menu", s_map.menu);
+    s_map.mdA = IniButtons("md_a", s_map.mdA);
+    s_map.mdB = IniButtons("md_b", s_map.mdB);
+    s_map.mdC = IniButtons("md_c", s_map.mdC);
+    s_map.mdX = IniButtons("md_x", s_map.mdX);
+    s_map.mdY = IniButtons("md_y", s_map.mdY);
+    s_map.mdZ = IniButtons("md_z", s_map.mdZ);
+    s_map.mdMode = IniButtons("md_mode", s_map.mdMode);
+    CoreSettings(s_ini);
     s_sndOn = IniInt("sound", 1) != 0;
 #ifdef UNDER_CE
     s_aspect = IniInt("aspect", 1) != 0;   // (the unit's pixels: always, unless told)
@@ -1062,6 +1298,31 @@ static void Args(const wchar_t* cmd)   // /aspect; the PC's tries: /yes /bg /rom
     }
 #endif
 }
+
+#ifdef RETRO_MD
+static bool ChildRom(const wchar_t* cmd)   // RetroMD.exe: /child <RetroCE.exe's window> /path <the ROM> - started
+{
+    const wchar_t* c = wcsstr(cmd, L"/child ");
+    const wchar_t* p = wcsstr(cmd, L"/path ");
+    unsigned parent = 0;
+    if (c)
+        swscanf(c + 7, L"%x", &parent);
+    s_parent = (HWND)(UINT_PTR)parent;
+    s_roms = (Rom*)calloc(1, sizeof(Rom));
+    if (!p || !s_roms)
+        return false;
+    Rom& r = s_roms[0];
+    wcsncpy(r.path, p + 6, MAX_PATH - 1);
+    const wchar_t* slash = wcsrchr(r.path, L'\\');
+    wcsncpy(r.name, slash ? slash + 1 : r.path, 63);
+    wchar_t* dot = wcsrchr(r.name, L'.');
+    if (dot)
+        *dot = 0;
+    s_nroms = 1;
+    StartRom(0);
+    return s_scr == SC_GAME;
+}
+#endif
 
 static void ChooseRom(const wchar_t* cmd)   // the list; the PC's /rom name: that one at once
 {
@@ -1116,7 +1377,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
 #endif
 {
-    HWND other = FindWindow(L"RetroCE_Wnd", NULL);
+    HWND other = FindWindow(kClass, NULL);
     if (other) {   // one copy: the running one in front
         SetForegroundWindow(other);
         return 0;
@@ -1129,27 +1390,39 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     Args(cmd);
     Settings();
     Log("start %S", cmd);
+#ifndef RETRO_MD
     DriverKeys();
-    Scale();
+#endif
+    Scale(256, 224);
     GateInit(&s_gate);
     WNDCLASS wc;
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"RetroCE_Wnd";
+    wc.lpszClassName = kClass;
     RegisterClass(&wc);
 #ifdef UNDER_CE
-    s_wnd = CreateWindow(L"RetroCE_Wnd", L"RetroCE", WS_POPUP, 0, 0, kW, kH, NULL, NULL, inst, NULL);
+    s_wnd = CreateWindow(kClass, kClass, WS_POPUP, 0, 0, kW, kH, NULL, NULL, inst, NULL);
 #else
     RECT r = { 0, 0, kW, kH };
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE);
-    s_wnd = CreateWindow(L"RetroCE_Wnd", L"RetroCE (PC)", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 40, 40,
+    s_wnd = CreateWindow(kClass, kClass, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 40, 40,
                          r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
-    PcPadStart(Log);
+#ifndef RETRO_MD
+    PcPadStart(Log);   // (RetroMDPC.exe reads RetroCEPC.exe's pads)
+#endif
 #endif
     if (!s_wnd || !Surface())
         return 1;
     SndOpen(&s_ring);
+#ifdef RETRO_MD
+    if (!ChildRom(cmd))
+        return kExitList;
+    Show(true);
+    Loop();
+    Shutdown();
+    return s_exitCode;
+#else
     s_addon.self = s_wnd;
     ChooseRom(cmd);
     // an add-on in VestaHome's folder waits to be opened; anywhere else it is a program of its own
@@ -1161,4 +1434,5 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     Loop();
     Shutdown();
     return 0;
+#endif
 }

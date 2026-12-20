@@ -1,4 +1,4 @@
-// sndout.cpp - RetroCE: the sound card (sndout.h; DoomCE's, fed from a ring)
+// sndout.cpp - RetroCE's own code, MIT licence (LICENSE-MIT): the sound card (sndout.h; DoomCE's, fed from a ring)
 #include <windows.h>
 #include <mmsystem.h>
 #include <string.h>

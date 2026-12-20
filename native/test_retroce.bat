@@ -11,7 +11,7 @@ cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
 if not exist "%CORE%\vpad.h" set CORE=%~dp0..\core
 if not exist obj\test mkdir obj\test
-"%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP test_retroce.cpp rcontrols.cpp padhid.cpp "%CORE%\vpad.cpp" /Foobj\test\ ^
+"%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP test_retroce.cpp rcontrols.cpp rpad.cpp padhid.cpp "%CORE%\vpad.cpp" /Foobj\test\ ^
   /Fdobj\test\ /I"%CORE%" /Feobj\test\test_retroce.exe /DWIN32 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS ^
   /I"%VC%\include" /I"%VC%\PlatformSDK\Include" ^
   /link /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" kernel32.lib >obj\test\build_retroce.log || (type obj\test\build_retroce.log & exit /b 1)
