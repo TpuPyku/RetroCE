@@ -1,0 +1,4 @@
+LIBRARY VestaPad
+EXPORTS
+    HIDDeviceAttach
+    HIDDeviceNotifications

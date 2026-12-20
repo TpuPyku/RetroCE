@@ -1,0 +1,18 @@
+# RetroCE: VS2005 build output, the PC build, run files; the exe and the driver for the unit are kept
+obj/
+__pycache__/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.log
+*.ini
+*PC.exe
+*.mutator-orig
+*.bmp
+boot.txt
+# games: the player's own ROMs never committed; the test ROMs are fetched by tools/get_roms.py
+*.nes
+RetroCE/ROMs/
+saves/
