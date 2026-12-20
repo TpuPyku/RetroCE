@@ -654,9 +654,9 @@ static void DrawWindow(int tstart, int tend, int prio, int sh,
       }
 
       // sh and high prio -> clear shadow
-      int *zb = (int *)(est->HighCol+8+(tilex<<3));
+      { int *zb = (int *)(est->HighCol+8+(tilex<<3)); /* RetroCE: C89 block */
       *zb++ &= 0x7f7f7f7f;
-      *zb   &= 0x7f7f7f7f;
+      *zb   &= 0x7f7f7f7f; }
 
       if(code==blank) continue;
       dx = 8 + (tilex << 3);
@@ -1056,13 +1056,13 @@ static void DrawSpritesHiAS(unsigned char *sprited, int sh)
       oldcode = code;							\
 									\
       /* Get tile address/2: */						\
-      u32 addr = ((code<<yshift)&0x7ff0) + ty;				\
+      { u32 addr = ((code<<yshift)&0x7ff0) + ty; /* RetroCE: C89 block */ \
       if (code & 0x1000) addr ^= ymask<<1; /* Y-flip */			\
 									\
       pal = ((code>>9)&0x30);						\
       pal |= 0xc0; /* leave s/h bits untouched in pixel "and" */	\
 									\
-      pack = CPU_LE2(*(u32 *)(PicoMem.vram + addr));			\
+      pack = CPU_LE2(*(u32 *)(PicoMem.vram + addr)); }		\
     }									\
     if (code & 0x0800) TileFlip_and(pd + dx, pack, pal);		\
     else               TileNorm_and(pd + dx, pack, pal);		\
@@ -1768,9 +1768,10 @@ PICO_INTERNAL void PicoFrameStart(void)
     coffs = 0;
 
   if (est->rendstatus != rendstatus_old || lines != rendlines) {
+    int rendstatus; /* RetroCE: C89 (VS2005) - declaration moved up */
     rendlines = lines;
     // mode_change() might reset rendstatus_old by calling SetOutFormat
-    int rendstatus = est->rendstatus;
+    rendstatus = est->rendstatus;
     emu_video_mode_change(loffs, lines, coffs, columns);
     rendstatus_old = rendstatus;
     // mode_change() might clear buffers, redraw needed

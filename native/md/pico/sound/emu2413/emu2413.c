@@ -1538,8 +1538,9 @@ int OPLL_save_state(OPLL *opll, uint8_t *out) {
   return (int)sizeof(OPLL);
 }
 void OPLL_load_state(OPLL *opll, const uint8_t *in, int size) {
+  OPLL_RateConv *conv; /* RetroCE: C89 (VS2005) - declaration moved up */
   if (size < (int)sizeof(OPLL)) return;
-  OPLL_RateConv *conv = opll->conv; /* keep this instance's own resampler (if any) */
+  conv = opll->conv; /* keep this instance's own resampler (if any) */
   memcpy(opll, in, sizeof(OPLL));
   opll->conv = conv;
   if (opll->conv) {

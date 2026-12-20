@@ -176,6 +176,9 @@ static u8 vdp_hcounter(int cycles)
 static unsigned char kbd_matrix[12];
 
 // row | col
+#ifdef _MSC_VER /* RetroCE: VS2005 C has no designated initializers; the SC-3000 keyboard is not used */
+static unsigned char kbd_map[0x100];
+#else
 static unsigned char kbd_map[] = {
   [PEVB_KBD_1]         = 0x00,
   [PEVB_KBD_2]         = 0x01,
@@ -246,6 +249,7 @@ static unsigned char kbd_map[] = {
   [PEVB_KBD_LSHIFT]    = 0xb6, // shift (both keys on the same column)
   [PEVB_KBD_RSHIFT]    = 0xb6,
 };
+#endif
 
 static void kbd_update(void)
 {
@@ -608,6 +612,7 @@ static void z80_sms_out(unsigned short a, unsigned char d)
         if ((PicoIn.AHW & PAHW_SC) && (a & 0x2) && !(d & 0x80)) {
           // For SC-3000: 8255 control port. BSR mode used for printer and tape.
           int b = (d>>1) & 0x7;
+          static int chr, bit; /* RetroCE: C89 (VS2005) - declaration moved up */
           Pico.ms.io_sg &= ~(1<<b);
           Pico.ms.io_sg |= ((d&1)<<b);
 
@@ -615,7 +620,6 @@ static void z80_sms_out(unsigned short a, unsigned char d)
           // Printer data is sent at about 4.7 KBaud, 10 bits per character:
           // start=0, 8 data bits (LSB first), stop=1. data line is inverted.
           // no Baud tracking needed as all bits are sent through here.
-          static int chr, bit;
           if (b == 4) { // tape out
             tape_write(z80_cyclesDone(), d&1);
           } else if (b == 5) { // !data
@@ -892,18 +896,9 @@ static void write_bank_x32k(unsigned short a, unsigned char d)
   z80_map_set(z80_write_map, a, a+0x7fff, PicoMem.vram+0x4000, 0);
 }
 
-char *mappers[] = {
-  [PMS_MAP_SEGA]     = "Sega",
-  [PMS_MAP_CODEM]    = "Codemasters",
-  [PMS_MAP_KOREA]    = "Korea",
-  [PMS_MAP_MSX]      = "Korea MSX",
-  [PMS_MAP_N32K]     = "Korea X-in-1",
-  [PMS_MAP_N16K]     = "Korea 4-Pak",
-  [PMS_MAP_JANGGUN]  = "Korea Janggun",
-  [PMS_MAP_NEMESIS]  = "Korea Nemesis",
-  [PMS_MAP_8KBRAM]   = "Taiwan 8K RAM",
-  [PMS_MAP_XOR]      = "Korea XOR",
-  [PMS_MAP_32KBRAM]  = "Sega 32K RAM",
+char *mappers[] = { /* RetroCE: VS2005 C has no designated initializers - in PMS_MAP_* order (0 auto .. 11) */
+  NULL, "Sega", "Codemasters", "Korea", "Korea MSX", "Korea X-in-1", "Korea 4-Pak", "Korea Janggun",
+  "Korea Nemesis", "Taiwan 8K RAM", "Korea XOR", "Sega 32K RAM",
 };
 
 // TODO auto-selecting is not really reliable.

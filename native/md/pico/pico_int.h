@@ -1197,10 +1197,27 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2);
 #define PicoReset32x()
 #define PicoFrame32x()
 #define PicoUnload32x()
-#define Pico32xStateLoaded()
+#define Pico32xStateLoaded(...) /* RetroCE: state.c passes an argument */
 #define FinalizeLine32xRGB555 NULL
 #define p32x_pwm_update(...)
 #define p32x_timers_recalc()
+/* RetroCE: state.c and draw.c touch these unconditionally (behind a runtime PAHW_32X check); the storage is in
+   RetroCE's md/stubs.c (the same gap as found by daizu-coder's PopSG port) */
+extern unsigned int p32x_event_times[5];
+extern int (*PicoScan32xBegin)(unsigned int num);
+extern int (*PicoScan32xEnd)(unsigned int num);
+/* RetroCE: called unconditionally too - the no-op stubs (an unclaimed I/O read: the floating bus) in md/stubs.c */
+void Pico32xStartup(void);
+void Pico32xShutdown(void);
+void Pico32xPrepare(void);
+void p32x_sync_sh2s(unsigned int m68k_target);
+void p32x_update_rom_bank(u32 target);
+u32 PicoRead8_32x(u32 a);
+u32 PicoRead16_32x(u32 a);
+void PicoWrite8_32x(u32 a, u32 d);
+void PicoWrite16_32x(u32 a, u32 d);
+void PicoDrawSetOutFormat32x(pdso_t which, int use_32x_line_mode);
+void PicoDrawSetOutBuf32X(void *dest, int increment);
 #endif
 
 /* avoid dependency on newer glibc */

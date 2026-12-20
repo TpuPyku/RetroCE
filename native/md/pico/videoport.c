@@ -672,8 +672,9 @@ static void DmaSlow(int len, u32 source)
       r = PicoMem.cram;
       if (inc == 0 && !(pvid->reg[1] & 0x40) &&
             (pvid->reg[7] & 0x3f) == ((a/2) & 0x3f)) { // bg color DMA
+        int sl; /* RetroCE: C89 (VS2005) - declaration moved up */
         PicoVideoSync(1);
-        int sl = VdpFIFO.fifo_hcounts[lc/clkdiv];
+        sl = VdpFIFO.fifo_hcounts[lc/clkdiv];
         if (sl > VdpFIFO.fifo_hcounts[0]-5) // hint delay is 5 slots
           sl = (s8)sl;
         // TODO this is needed to cover timing inaccuracies
@@ -1372,7 +1373,7 @@ void PicoVideoLoad(void *buf, int len)
     if (len >= base)
       memcpy(&VdpFIFO, buf, base);
     for (i = 0; i < 80 && len > base; i++, base += sizeof(u32))
-      memcpy(VdpSATCache+2*i, buf + base, sizeof(u32));
+      memcpy(VdpSATCache+2*i, (u8 *)buf + base, sizeof(u32)); /* RetroCE: no void* arithmetic in MSVC C */
     Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
     return;
   }

@@ -657,8 +657,9 @@ static int PsndRenderMS(int offset, int length)
 
   if (length-ym2413len > 0) {
     s16 *ym2413buf = PicoIn.sndOut + (ym2413len << stereo);
+    int len; /* RetroCE: C89 (VS2005) - declaration moved up */
     Pico.snd.ym2413_pos += (length-ym2413len) << 20;
-    int len = (length-ym2413len);
+    len = (length-ym2413len);
     if (Pico.m.hardware & PMS_HW_FMUSED) {
       PsndFMUpdate(buf32, len, 0, 0);
       if (stereo)
