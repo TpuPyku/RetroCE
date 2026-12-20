@@ -13,7 +13,7 @@ set PATH=%VS8%\Common7\IDE;%VC%\bin;%PATH%
 set OUT=..\RetroCE
 cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
-if not exist "%CORE%\vpad.cpp" set CORE=%~dp0..\core
+if not exist "%CORE%\vpadcfg.cpp" set CORE=%~dp0..\core
 echo === VestaCore: %CORE%
 set NES=nes\abstract_file.cpp nes\apu_state.cpp nes\Blip_Buffer.cpp nes\Effects_Buffer.cpp nes\Multi_Buffer.cpp ^
  nes\Nes_Apu.cpp nes\Nes_Buffer.cpp nes\Nes_Cart.cpp nes\Nes_Core.cpp nes\Nes_Cpu.cpp nes\nes_data.cpp ^
@@ -22,10 +22,10 @@ set NES=nes\abstract_file.cpp nes\apu_state.cpp nes\Blip_Buffer.cpp nes\Effects_
  nes\Nes_Ppu_Rendering.cpp nes\Nes_State.cpp nes\nes_util.cpp nes\Nes_Vrc6_Apu.cpp nes\Data_Reader.cpp
 set NDEF=/W1 /TP /GR- /Icompat /Ines
 set PSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_nes.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" ^
- "%CORE%\vlogfile.cpp"
+ "%CORE%\vlogfile.cpp" "%CORE%\vpadcfg.cpp"
 rem RetroMD.exe (the Sega consoles): the same window without VestaCore (MIT, ours) + PicoDrive (md\build_md.bat's lib)
 set MSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_md.cpp
-set DSRC=pad\vestapad.cpp padhid.cpp "%CORE%\vpad.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp"
+set DSRC=pad\vestapad.cpp "%CORE%\vpadhid.cpp" "%CORE%\vpad.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp"
 for %%d in (obj\arm obj\armdll obj\pc obj\mdexe obj\mdexepc) do if not exist %%d mkdir %%d
 rem PicoDrive's lib: made when missing (famec.c takes ~10 min an architecture), else only its small parts unless "quick"
 set MDQ=quick
@@ -71,7 +71,7 @@ echo === x86 (desktop): the NES core
 "%VC%\bin\cl.exe" /nologo /O2 /MT /c %PCNES% /Foobj\pc\ %NDEF% /DUNICODE /D_UNICODE %PCDEF%
 if errorlevel 1 goto fail
 echo === x86 (desktop): the window
-"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %PSRC% pcpad.cpp padhid.cpp "%CORE%\vpad.cpp" /Foobj\pc\ /I"%CORE%" /DUNICODE /D_UNICODE %PCDEF%
+"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %PSRC% "%CORE%\vpadpc.cpp" "%CORE%\vpadhid.cpp" "%CORE%\vpad.cpp" /Foobj\pc\ /I"%CORE%" /DUNICODE /D_UNICODE %PCDEF%
 if errorlevel 1 goto fail
 "%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"%OUT%\RetroCEPC.exe" obj\pc\*.obj ^
   /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib winmm.lib setupapi.lib

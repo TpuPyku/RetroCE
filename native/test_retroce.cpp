@@ -1,13 +1,13 @@
-// test_retroce.cpp - RetroCE's pure parts: the controls (rcontrols.h) and the gamepad's reports decoded (padhid.h)
-// through a made-up HID parser that knows the PXN-9613's layout (PROJECT.md «Геймпад на ГУ»), fed with its reports
-// recorded on the PC (test/pxn9613.txt). test_retroce.bat (run from native\).
+// test_retroce.cpp - RetroCE's pure parts: the controls (rcontrols.h), the buttons set on screen (rbind.h), the
+// pads' slots (rpad.h) fed with the PXN-9613's reports decoded by VestaCore vpadhid through a made-up HID parser of
+// its layout (PROJECT.md «Геймпад на ГУ»), recorded on the PC (test/pxn9613.txt). test_retroce.bat (from native\).
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "tcheck.h"
 #include "rcontrols.h"
-#include "padhid.h"
+#include "vpadhid.h"
 #include "rbind.h"
 
 // ---- the gamepad's map
@@ -188,7 +188,8 @@ static void TestMisc()
     CHECK(FramesDue(&pal, 20, 20000) == 1 && pal == 0);   // a PAL game's 50 Hz
 }
 
-// ---- the gamepad's reports: a made-up HidP parser of the PXN-9613's layout
+// ---- the gamepad's reports: a made-up HidP parser of the PXN-9613's layout (VestaCore vpadhid decodes; its own
+// test_vpadhid checks the decoding - here the recorded reports only feed the slots)
 
 static unsigned char s_rep[10];
 static int s_dummy;
@@ -275,57 +276,6 @@ static bool NextReport(FILE* f)   // the fixture's next report line into s_rep
         return true;
     }
     return false;
-}
-
-static void TestPadLayout()
-{
-    PadLayout lay;
-    const char* why;
-    CHECK(!PadLayoutMake(kFake, &s_dummy, &lay, &why) && !strcmp(why, "not a gamepad or a joystick"));
-    CHECK(PadLayoutMake(kFake, NULL, &lay, &why) && lay.reportLen == 10 && lay.usage == 5);
-    CHECK(lay.nvalues == 7);
-    CHECK(lay.values[0].to == kPadHat && lay.values[0].lmax == 7);
-    CHECK(lay.values[4].to == VPA_X && lay.values[1].to == VPA_RZ);
-    CHECK(lay.values[5].to == VPA_BRAKE && lay.values[6].to == VPA_ACCEL);
-    CHECK(PadValueTo(1, 0x38) == -2 && PadValueTo(2, 0xBB) == -2 && PadValueTo(1, 0x34) == VPA_RY);
-}
-
-static void TestPadReports()
-{
-    PadLayout lay;
-    const char* why;
-    PadLayoutMake(kFake, NULL, &lay, &why);
-    FILE* f = fopen("test\\pxn9613.txt", "r");
-    CHECK(f != NULL);
-    if (!f)
-        return;
-    int n = 0, hats = 0, buttons = 0, brake = 0, accel = 0, stick = 0;
-    unsigned long seen = 0;
-    VPadState st;
-    while (NextReport(f)) {
-        PadDecode(kFake, lay, s_rep, 10, &st);
-        if (n == 0)   // the first: at rest (the right stick's Rz 0x89 - its play)
-            CHECK(st.buttons == 0 && st.hat == -1 && st.axis[VPA_X] == 0 && st.axis[VPA_RZ] == 9 &&
-                  st.axis[VPA_BRAKE] == -128 && st.axesHave == 0xE7);
-        n++;
-        seen |= st.buttons;
-        hats += st.hat >= 0;
-        brake += st.axis[VPA_BRAKE] == 127;
-        accel += st.axis[VPA_ACCEL] == 127;
-        stick += st.axis[VPA_Y] <= -12;
-    }
-    fclose(f);
-    CHECK(n == 415);
-    CHECK(hats == 4);                         // the d-pad: up, right, down, left once each (0 2 4 6)
-    // the buttons pressed: 1 2 4 5 (the four), 7 8 (LB RB), 9 10 (RT LT digital), 11 12 (Select Start), 14 15 (the
-    // sticks), Home (the consumer key)
-    CHECK(seen == (1UL | 2UL | 8UL | 16UL | 64UL | 128UL | 256UL | 512UL | 1UL << 10 | 1UL << 11 | 1UL << 13 |
-                   1UL << 14 | 1UL << VPAD_HOME));
-    CHECK(brake == 3 && accel == 5);          // the triggers pulled all the way
-    CHECK(stick > 0);
-    s_rep[2] = 0x80;                          // Home: the consumer key
-    PadDecode(kFake, lay, s_rep, 10, &st);
-    CHECK(st.buttons & 1UL << VPAD_HOME);
 }
 
 // ---- the Mega Drive's pad, the players, the slots' shared layout
@@ -562,8 +512,6 @@ int main()
     TestPacing();
     TestRing();
     TestMisc();
-    TestPadLayout();
-    TestPadReports();
     TestIniSet();
     TestMaskText();
     TestBindRows();

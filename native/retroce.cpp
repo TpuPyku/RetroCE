@@ -7,7 +7,7 @@
 // picture. For the back seats, driving too (the user 2026-12-20): no speed gate, no steering wheel, no wheel keys (the
 // driver's media keys stay the unit's); each time shown it asks "you are a passenger?" with the safety text.
 // The battery saves and one state per game on the card beside the ROM (saves\). PC build (RetroCEPC.exe): the PC's
-// gamepad through Windows' HID API published the same way (pcpad.cpp), the keyboard. Windows CE 6 ARM (COREDLL only)
+// gamepad through Windows' HID API published the same way (VestaCore vpadpc), the keyboard. Windows CE 6 ARM (COREDLL only)
 // and the desktop, VS2005.
 #include <windows.h>
 #include <stdio.h>
@@ -22,9 +22,10 @@
 #include "vhap.h"
 #include "vlogdir.h"
 #include "vlogfile.h"
+#include "vpadcfg.h"
 #endif
-#ifndef UNDER_CE
-#include "pcpad.h"
+#if !defined(UNDER_CE) && !defined(RETRO_MD)
+#include "vpadpc.h"
 #endif
 
 enum { kW = 800, kH = 480, kIdleMs = 33 };
@@ -201,33 +202,18 @@ static wchar_t s_shot[MAX_PATH];     // /shot file ms: a picture of the screen, 
 static DWORD   s_shotMs, s_shotAt;
 #endif
 
-// ---- the driver's registry key: written at every start (the unit's registry is new each boot); USBHID.DLL reads it
-// when a HID device is plugged - a pad plugged before this needs plugging again. RetroCE.ini pad_driver=0: removed.
-
-static const wchar_t* const kPadKeys[] = {
-    L"Drivers\\HID\\LoadClients\\Default\\Default\\1_5\\VestaPad",   // a gamepad
-    L"Drivers\\HID\\LoadClients\\Default\\Default\\1_4\\VestaPad",   // a joystick
-};
+// ---- the driver's registry entry (VestaCore vpadcfg, the one entry every game shares): written at every start (the
+// unit's registry is new each boot) for our own VestaPad.dll - RetroCE owns the driver; USBHID.DLL reads it when a HID
+// device is plugged - a pad plugged before this needs plugging again. RetroCE.ini pad_driver=0: removed.
 
 static void DriverKeys()
 {
-#ifdef UNDER_CE
+#if defined(UNDER_CE) && !defined(RETRO_MD)
     wchar_t dll[MAX_PATH];
     _snwprintf(dll, MAX_PATH, L"%sVestaPad.dll", s_exeDir);
     bool on = IniInt("pad_driver", 1) != 0 && GetFileAttributes(dll) != 0xFFFFFFFF;
-    for (int i = 0; i < 2; i++) {
-        HKEY k;
-        DWORD how;
-        if (!on) {
-            RegDeleteKey(HKEY_LOCAL_MACHINE, kPadKeys[i]);
-            continue;
-        }
-        if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, kPadKeys[i], 0, NULL, 0, 0, NULL, &k, &how) != ERROR_SUCCESS)
-            continue;
-        RegSetValueEx(k, L"DLL", 0, REG_SZ, (const BYTE*)dll, (DWORD)(wcslen(dll) + 1) * 2);
-        RegCloseKey(k);
-    }
-    Log("pad driver: %s %S", on ? "on" : "off", dll);
+    bool ok = VPadDriverSet(on ? dll : NULL);
+    Log("pad driver: %s %S%s", on ? "on" : "off", dll, ok ? "" : " (the registry refused)");
 #endif
 }
 

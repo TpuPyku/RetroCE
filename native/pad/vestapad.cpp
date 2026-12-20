@@ -11,7 +11,7 @@
 // docs/vestapad.md.
 #include <windows.h>
 #include <stdio.h>
-#include "padhid.h"
+#include "vpadhid.h"
 #include "vpad.h"
 #include "vlogdir.h"
 #include "vlogfile.h"

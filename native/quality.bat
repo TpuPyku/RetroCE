@@ -11,17 +11,17 @@ set BAD=0
 set COVER=1
 call .\test_retroce.bat >obj\test_retroce.log 2>&1 || (type obj\test_retroce.log & echo === test_retroce fails & exit /b 1)
 set COVER=
-"%OCC%" --quiet --sources "%CD%\rcontrols.cpp" --sources "%CD%\rbind.cpp" --sources "%CD%\padhid.cpp" --sources "%CD%\rpad.cpp" --export_type cobertura:obj\test\cov_retroce.xml -- obj\test\test_retroce.exe >nul
+"%OCC%" --quiet --sources "%CD%\rcontrols.cpp" --sources "%CD%\rbind.cpp" --sources "%CD%\rpad.cpp" --export_type cobertura:obj\test\cov_retroce.xml -- obj\test\test_retroce.exe >nul
 echo === crapper
-python %TOOLS%\crapper.py --cobertura obj\test\cov_retroce.xml rcontrols.cpp rbind.cpp padhid.cpp rpad.cpp
+python %TOOLS%\crapper.py --cobertura obj\test\cov_retroce.xml rcontrols.cpp rbind.cpp rpad.cpp
 set /a BAD=%BAD%+%errorlevel%
 echo === dryer
-python %TOOLS%\dryer.py rcontrols.cpp rbind.cpp padhid.cpp pcpad.cpp nesrun.cpp sndout.cpp retroce.cpp rpad.cpp rcore_nes.cpp rcore_md.cpp rfile.cpp md\mdrun.cpp pad\vestapad.cpp
+python %TOOLS%\dryer.py rcontrols.cpp rbind.cpp nesrun.cpp sndout.cpp retroce.cpp rpad.cpp rcore_nes.cpp rcore_md.cpp rfile.cpp md\mdrun.cpp pad\vestapad.cpp
 set /a BAD=%BAD%+%errorlevel%
 if not "%1"=="mutate" goto done
 echo === mutator
 python %TOOLS%\mutator.py --build ".\test_retroce.bat build" --test "obj\test\test_retroce.exe" ^
-  --cobertura obj\test\cov_retroce.xml --max 120 rcontrols.cpp padhid.cpp
+  --cobertura obj\test\cov_retroce.xml --max 120 rcontrols.cpp rbind.cpp
 set /a BAD=%BAD%+%errorlevel%
 :done
 call .\test_retroce.bat build >nul
