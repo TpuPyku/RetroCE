@@ -1,8 +1,9 @@
 # RetroCE
 
-NES (Dendy) games on the Lada Vesta head unit (Windows CE 6.0, ARM, 800×480), a VestaHome add-on. Played only while
-the car is parked. A USB gamepad through our own driver **VestaPad.dll**, the steering wheel's keys, or the touch
-buttons beside the picture. Saves (battery and save states) on the card.
+NES (Dendy) games on the Lada Vesta head unit (Windows CE 6.0, ARM, 800×480), a VestaHome add-on. Made for the
+passengers in the back seats, so it also runs while driving: it first asks «Вы пассажир?» (are you a passenger?) with
+a safety note — the driver must not play. A USB gamepad through our own driver **VestaPad.dll**, or the touch
+buttons beside the picture (the steering wheel and its keys are not used). Saves (battery and save states) on the card.
 
 - Emulator core: [QuickNES](https://github.com/libretro/QuickNES_Core) (Shay Green's Nes_Emu, libretro fork,
   commit `26bb785`), GPL-2 / LGPL-2.1+ — see `LICENSE`. Integer only, fast on the unit's ARM.

@@ -60,15 +60,6 @@ static void TestUnstuck()
     CHECK(Unstuck(&stuck, 1UL << VPAD_HOME) == 1UL << VPAD_HOME); // Home let go once: seen from now on
 }
 
-static void TestWheel()
-{
-    CHECK(NesOfWheel(0, 250) == 0);
-    CHECK(NesOfWheel(250, 250) == 0);
-    CHECK(NesOfWheel(-250, 250) == 0);
-    CHECK(NesOfWheel(251, 250) == NES_LEFT);    // + = left (the CAN's)
-    CHECK(NesOfWheel(-251, 250) == NES_RIGHT);
-}
-
 // ---- the touch bars: 800 x 480, the picture 110..689
 
 static void TestTouch()
@@ -94,26 +85,17 @@ static void TestTouch()
 
 static void TestGate()
 {
-    GateIn moving = { true, 3, false };
-    GateIn stands = { true, 2, false };
-    GateIn unknown = { false, 0, false };
-    CHECK(GateOf(moving) == GATE_MOVING);
-    CHECK(GateOf(stands) == GATE_ASK);
-    stands.confirmed = true;
-    CHECK(GateOf(stands) == GATE_PLAY);
-    unknown.confirmed = true;
-    CHECK(GateOf(unknown) == GATE_PLAY);       // no speed at all: the answer alone
-    GateState g;
+    GateState g;   // the passengers' question (the user 2026-12-20: driving too, no speed)
     GateInit(&g);
-    stands.confirmed = false;
-    CHECK(!GateStep(&g, stands, 100) && g.gate == GATE_ASK);
+    CHECK(!GateStep(&g, 100) && g.gate == GATE_ASK);
     GateAnswer(&g, true);
-    CHECK(!GateStep(&g, stands, 500));         // a second before it runs
-    CHECK(GateStep(&g, stands, 500) && g.gate == GATE_PLAY);
-    CHECK(!GateStep(&g, moving, 33) && g.gate == GATE_MOVING && !g.confirmed);   // moving: asked again
-    CHECK(!GateStep(&g, stands, 2000) && g.gate == GATE_ASK);
+    CHECK(!GateStep(&g, 500));                 // a second before it runs
+    CHECK(GateStep(&g, 500) && g.gate == GATE_PLAY);
+    CHECK(GateStep(&g, 60000));                // on and on, moving or not
     GateAnswer(&g, false);
-    CHECK(!GateStep(&g, stands, 2000));
+    CHECK(!GateStep(&g, 2000) && g.gate == GATE_ASK);
+    GateInit(&g);                              // shown again: asked again
+    CHECK(!GateStep(&g, 2000) && g.gate == GATE_ASK);
 }
 
 // ---- the lists
@@ -342,7 +324,6 @@ int main()
 {
     TestPadMap();
     TestUnstuck();
-    TestWheel();
     TestTouch();
     TestGate();
     TestList();

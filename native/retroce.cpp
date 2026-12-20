@@ -1,7 +1,8 @@
 ﻿// retroce.cpp - RetroCE: NES games (QuickNES) on the Lada Vesta's head unit, a VestaHome add-on with its own window.
 // The player's own ROMs from the cards (ROMs folders), a USB gamepad through our driver VestaPad.dll (VestaCore vpad;
-// RetroCE writes its registry key at every start: the unit forgets the registry each boot), the wheel's keys (A, B),
-// the steering wheel (left / right), the touch bars beside the picture. Only while the car stands (DoomCE's gate).
+// RetroCE writes its registry key at every start: the unit forgets the registry each boot), the touch bars beside the
+// picture. For the back seats, driving too (the user 2026-12-20): no speed gate, no steering wheel, no wheel keys (the
+// driver's media keys stay the unit's); each time shown it asks "you are a passenger?" with the safety text.
 // The battery saves and one state per game on the card beside the ROM (saves\). PC build (RetroCEPC.exe): the PC's
 // gamepad through Windows' HID API published the same way (pcpad.cpp), the keyboard. Windows CE 6 ARM (COREDLL only)
 // and the desktop, VS2005.
@@ -12,8 +13,6 @@
 #include "nesrun.h"
 #include "rcontrols.h"
 #include "sndout.h"
-#include "vcan3shm.h"
-#include "vgps.h"
 #include "vhap.h"
 #include "vlogdir.h"
 #include "vlogfile.h"
@@ -101,10 +100,6 @@ static DWORD     s_last;
 static bool      s_barsDirty = true;
 
 // the car's data
-static int  s_wheel10;
-static bool s_wheelKnown, s_speedKnown;
-static int  s_kmh;
-static int  s_wheelDead10 = 250;     // RetroCE.ini wheel_dead (degrees); wheel_dpad=0: the wheel steers nothing
 
 // the controls
 static PadMap   s_map;
@@ -112,7 +107,6 @@ static int      s_touchNes;          // held by the finger
 static bool     s_touchMenu;
 static int      s_keyNes;            // (the PC) the keyboard's
 static bool     s_keyMenu;
-static DWORD    s_tapA, s_tapB;      // the wheel's keys: A / B held until then
 static ListKeys s_list;
 static bool     s_padWas;            // the pad attached (the log, the hint)
 static VPadShm  s_pad;
@@ -144,7 +138,7 @@ static LRESULT   s_reply;
 
 // the PC's tries
 #ifndef UNDER_CE
-static bool    s_pcMoving, s_pcYes, s_pcBg;
+static bool    s_pcYes, s_pcBg;
 static wchar_t s_shot[MAX_PATH];     // /shot file ms: a picture of the screen, then the end
 static DWORD   s_shotMs, s_shotAt;
 #endif
@@ -442,70 +436,7 @@ static void Sound(bool live)
     }
 }
 
-// ---- the car's data: the steering wheel, the speed (DoomCE's)
-
-static bool GpsRead(GpsState* st)   // VestaHome's (or another program's) GPS from the shared memory "VestaGPS"
-{
-    static HANDLE map;
-    static const GpsShm* shm;
-    if (!shm) {
-        map = CreateFileMapping(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(GpsShm), VGPS_SHM_NAME);
-        if (!map)
-            return false;
-        if (GetLastError() != ERROR_ALREADY_EXISTS) {   // (nobody publishes: not made by us)
-            CloseHandle(map);
-            map = NULL;
-            return false;
-        }
-        shm = (const GpsShm*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
-        if (!shm)
-            return false;
-    }
-    for (int i = 0; i < 5 && shm->magic == VGPS_MAGIC; i++) {
-        LONG seq = shm->seq;
-        if (seq & 1)
-            continue;
-        *st = shm->state;
-        if (shm->seq == seq)
-            return true;
-    }
-    return false;
-}
-
-static void ReadCar(DWORD now)
-{
-#ifdef UNDER_CE
-    VCan3 c;
-    DWORD age;
-    bool can = VCan3ShmGet(&c, &age) && age < 1000;
-    s_wheelKnown = can && c.hasWheel && c.wheel;
-    s_wheel10 = s_wheelKnown ? (c.wheel - 32767) * 10 / 15 : 0;
-    s_speedKnown = can && c.hasCar;
-    s_kmh = s_speedKnown ? (c.carKmh100 + 50) / 100 : 0;
-    GpsState g;
-    if (GpsRead(&g)) {
-        if (!s_wheelKnown && g.angTick && now - g.angTick < 1000) {   // the CAN panel's "@ANG" on the GPS port
-            s_wheelKnown = true;
-            s_wheel10 = g.angle10;
-        }
-        if (!s_speedKnown && g.carTick && now - g.carTick < 2000) {
-            s_speedKnown = true;
-            s_kmh = g.carSpeed;
-        }
-        if (g.valid && now - g.fixTick < 3000 && g.speedKmh > 5 && g.speedKmh > s_kmh) {   // the GPS sees it move
-            s_kmh = (int)g.speedKmh;
-            s_speedKnown = true;
-        }
-    }
-#else
-    (void)now;
-    s_wheelKnown = false;
-    s_speedKnown = true;
-    s_kmh = s_pcMoving ? 20 : 0;
-#endif
-}
-
-// ---- the input: the pad, the wheel, its keys, the touch, the keyboard
+// ---- the input: the pad, the touch, the keyboard
 
 static unsigned long s_stuck;      // the pad's buttons down since it came (Unstuck)
 
@@ -525,14 +456,9 @@ static void PadRead()   // the pad's state; attached / gone logged once each
 
 static int Input(bool* menu)
 {
-    DWORD now = GetTickCount();
     PadRead();
     bool padMenu = false;
     int nes = s_padWas ? NesOfPad(s_map, s_pad.st, &padMenu) : 0;
-    if (s_wheelKnown && s_wheelDead10 > 0)
-        nes |= NesOfWheel(s_wheel10, s_wheelDead10);
-    nes |= (long)(s_tapA - now) > 0 ? NES_A : 0;
-    nes |= (long)(s_tapB - now) > 0 ? NES_B : 0;
     *menu = padMenu || s_touchMenu || s_keyMenu;
     return nes | s_touchNes | s_keyNes;
 }
@@ -585,8 +511,8 @@ static void DrawPause()
 {
     static const wchar_t* const kWhy[][2] = {
         { L"", L"" },
-        { L"Машина стоит,\nручник поднят?", L"Играть можно только на стоянке" },
-        { L"Только на стоянке", L"Машина едет: игра на паузе" },
+        { L"Вы пассажир?", L"Игра — для пассажиров. Водителю нельзя играть и смотреть на экран во время движения: "
+                           L"это опасно и запрещено ПДД" },
     };
     if (NesOpened())
         DrawNes();
@@ -602,15 +528,15 @@ static void DrawPause()
         return;
     }
     Text(kWhy[g][0], 0, 40, kW, 130, s_big, RGB(255, 210, 80), DT_CENTER | DT_TOP);
-    Text(g == GATE_ASK && s_saidNo ? L"Остановитесь и поднимите ручник, тогда — «Да»" : kWhy[g][1], 40, 180, kW - 80,
-         40, s_mid, RGB(230, 230, 230), DT_CENTER | DT_TOP | DT_WORDBREAK);
+    Text(s_saidNo ? L"Играть может только пассажир. Водитель — следите за дорогой" : kWhy[g][1], 40, 125, kW - 80,
+         120, s_mid, RGB(230, 230, 230), DT_CENTER | DT_TOP | DT_WORDBREAK);
     if (g == GATE_ASK) {   // «Нет» left ("previous", B), «Да» right ("next", A)
         Button(8, 360, 160, 112, L"Нет", 0x8A2020, s_big);
         Button(kW - 168, 360, 160, 112, L"Да", 0x208A30, s_big);
     }
-    Text(L"Геймпад USB, или кнопки руля: «следующий трек» — A, «предыдущий» — B, руль — влево/вправо. "
+    Text(L"Геймпад USB. "
          L"На экране: крестовина слева, A, B, «Старт», «Выбор» справа, «Меню» — сохранить, загрузить, выйти",
-         60, 240, kW - 120, 110, s_small, RGB(200, 200, 200), DT_CENTER | DT_TOP | DT_WORDBREAK);
+         60, 262, kW - 120, 90, s_small, RGB(200, 200, 200), DT_CENTER | DT_TOP | DT_WORDBREAK);
 }
 
 static const wchar_t* const kMenuText[kMenuItems] = {
@@ -816,12 +742,9 @@ static void MenuFrame(int nes, bool menuKey, int dtMs)
 
 static void GameFrame(int dtMs)
 {
-    GateIn gi = { s_speedKnown, s_kmh, false };
     bool menuKey;
     int nes = Input(&menuKey);
-    s_running = GateStep(&s_gate, gi, dtMs) && InFront();
-    if (s_gate.gate == GATE_MOVING)
-        s_saidNo = false;
+    s_running = GateStep(&s_gate, dtMs) && InFront();
     if (!s_running) {
         Paused(nes, menuKey, dtMs);
         return;
@@ -848,7 +771,6 @@ static void Frame()
     DWORD now = GetTickCount();
     int dtMs = s_last ? (int)(now - s_last) : kIdleMs;
     s_last = now;
-    ReadCar(now);
     if (s_scr == SC_GAME && NesOpened()) {
         GameFrame(dtMs);
         return;
@@ -932,42 +854,11 @@ static void Answer(bool yes)
     s_saidNo = !yes;
 }
 
-static void Key(int code, int st, int kind)   // the wheel's keys: 9 next (A), 8 previous (B); the others the unit's
-{
-    if (code != kKeyNext && code != kKeyPrev)
-        return;
-    s_reply = 2;   // (taken, the press and the letting go: VestaHome changes no track)
-    if (st != 1 || kind != 1)   // the unit sends a short press only as its letting go (DoomCE, HU 2026-12-20)
-        return;
-    if (s_scr == SC_GAME && !s_running && s_gate.gate == GATE_ASK) {
-        Answer(code == kKeyNext);
-        return;
-    }
-    if (s_scr == SC_PICK || (s_scr == SC_GAME && s_menu)) {   // the lists: "next" - down, "previous" - choose
-        if (code == kKeyNext && s_scr == SC_PICK)
-            s_sel = ListMoveSel(s_sel, s_nroms, LIST_DOWN);
-        else if (code == kKeyNext)
-            s_menuSel = ListMoveSel(s_menuSel, kMenuItems, LIST_DOWN);
-        else if (s_scr == SC_PICK && s_nroms)
-            StartRom(s_sel);
-        else if (s_scr == SC_GAME)
-            MenuDo(s_menuSel);
-        return;
-    }
-    DWORD until = GetTickCount() + kTapMs;
-    if (code == kKeyNext)
-        s_tapA = until;
-    else
-        s_tapB = until;
-}
-
 static void Receive(const wchar_t* cmd)
 {
-    wchar_t v[16];
     if (!wcsncmp(cmd, L"welcome", 7)) {
         Send(L"screen\tid=game\ttitle=Ретро-игры\ticon=game\tnav=1\town=1");
         Send(L"window\tscreen=game\thwnd=%08X", (unsigned)(UINT_PTR)s_wnd);
-        Send(L"subscribe\twhat=keys");
     } else if (!wcsncmp(cmd, L"quit", 4)) {
         Shutdown();
         ExitProcess(0);
@@ -975,11 +866,6 @@ static void Receive(const wchar_t* cmd)
         Show(true);
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
         Show(false);
-    } else if (!wcsncmp(cmd, L"key\t", 4) && s_shown) {
-        int code = VhapField(cmd, L"code", v, 16) ? _wtoi(v) : -1;
-        int st = VhapField(cmd, L"st", v, 16) ? _wtoi(v) : -1;
-        int kind = VhapField(cmd, L"kind", v, 16) ? _wtoi(v) : -1;
-        Key(code, st, kind);
     }
 }
 
@@ -1070,13 +956,7 @@ static void PcKey(WPARAM k, bool down, LPARAM lp)
         s_keyMenu = down;
     if (!down || (lp & 0x40000000))
         return;
-    if (k == VK_OEM_6)
-        Key(kKeyNext, 1, 1);   // ']': the wheel's "next"
-    else if (k == VK_OEM_4)
-        Key(kKeyPrev, 1, 1);   // '[': the wheel's "previous"
-    else if (k == VK_F11)
-        s_pcMoving = !s_pcMoving;
-    else if (!s_running && s_scr == SC_GAME && (k == 'Y' || k == 'N'))
+    if (!s_running && s_scr == SC_GAME && (k == 'Y' || k == 'N'))
         Answer(k == 'Y');
 }
 #endif
@@ -1158,20 +1038,18 @@ static void Settings()
     s_map.select = IniButtons("pad_select", s_map.select);
     s_map.start = IniButtons("pad_start", s_map.start);
     s_map.menu = IniButtons("pad_menu", s_map.menu);
-    s_wheelDead10 = IniInt("wheel_dpad", 1) ? IniInt("wheel_dead", 25) * 10 : 0;
     s_sndOn = IniInt("sound", 1) != 0;
 #ifdef UNDER_CE
     s_aspect = IniInt("aspect", 1) != 0;   // (the unit's pixels: always, unless told)
 #endif
 }
 
-static void Args(const wchar_t* cmd)   // /aspect; the PC's tries: /yes /moving /bg /rom name /shot file ms
+static void Args(const wchar_t* cmd)   // /aspect; the PC's tries: /yes /bg /rom name /shot file ms
 {
     s_aspect = wcsstr(cmd, L"/aspect") != NULL;
 #ifndef UNDER_CE
     const wchar_t* p;
     s_pcYes = wcsstr(cmd, L"/yes") != NULL;
-    s_pcMoving = wcsstr(cmd, L"/moving") != NULL;
     s_pcBg = wcsstr(cmd, L"/bg") != NULL;
     if ((p = wcsstr(cmd, L"/shot ")) != NULL) {
         swscanf(p + 6, L"%259s %lu", s_shot, &s_shotMs);

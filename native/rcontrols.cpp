@@ -60,11 +60,6 @@ unsigned long Unstuck(unsigned long* stuck, unsigned long buttons)
     return buttons & ~*stuck;
 }
 
-int NesOfWheel(int wheel10, int dead10)
-{
-    return wheel10 > dead10 ? NES_LEFT : wheel10 < -dead10 ? NES_RIGHT : 0;
-}
-
 // ---- the touch bars
 
 int BarRow(int y, int screenH)
@@ -90,14 +85,7 @@ int TouchNes(int x, int y, int x0, int w, int screenW, int screenH, bool* menu)
     }
 }
 
-// ---- the gate (DoomCE's dcontrols.cpp, no wheel)
-
-Gate GateOf(const GateIn& in)
-{
-    if (in.speedKnown && in.kmh >= kStandKmh)
-        return GATE_MOVING;
-    return in.confirmed ? GATE_PLAY : GATE_ASK;
-}
+// ---- the gate
 
 void GateInit(GateState* s)
 {
@@ -111,12 +99,9 @@ void GateAnswer(GateState* s, bool yes)
     s->confirmed = yes;
 }
 
-bool GateStep(GateState* s, GateIn in, int dtMs)
+bool GateStep(GateState* s, int dtMs)
 {
-    in.confirmed = s->confirmed;
-    s->gate = GateOf(in);
-    if (s->gate == GATE_MOVING)
-        s->confirmed = false;
+    s->gate = s->confirmed ? GATE_PLAY : GATE_ASK;
     if (s->gate != GATE_PLAY) {
         s->playMs = 0;
         return false;

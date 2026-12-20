@@ -1,7 +1,6 @@
 // rcontrols.h - RetroCE: what the player's hands mean (pure, test_retroce). The NES pad's buttons from the USB gamepad
-// (VestaCore vpad), the steering wheel (past its dead zone: left / right), the wheel's track keys (short presses only:
-// "next" A, "prev" B), the touch bars beside the picture; the gate (CityChase's and DoomCE's rule: only parked); the
-// lists' cursor (the ROMs, the pause menu); the frame pacing; the sound's ring.
+// (VestaCore vpad), the touch bars beside the picture (no steering wheel, no wheel keys: the game is the back seats',
+// the user 2026-12-20); the gate (the passengers' question); the lists' cursor (the ROMs, the pause menu); the frame pacing; the sound's ring.
 #ifndef RCONTROLS_H
 #define RCONTROLS_H
 
@@ -25,29 +24,20 @@ int NesOfPad(const PadMap& m, const VPadState& s, bool* menu);
 // only once it was let go: stuck - those still down since the attach (set it to the first report's buttons)
 unsigned long Unstuck(unsigned long* stuck, unsigned long buttons);
 
-// The steering wheel (tenths of a degree, + = left): past dead10 - left or right held; 0 - straight
-int NesOfWheel(int wheel10, int dead10);
-
-// The wheel's keys (VestaHome's add-on keys: 9 next, 8 previous; the unit sends a short press as its letting go)
-enum { kKeyNext = 9, kKeyPrev = 8, kTapMs = 150 };   // a key's tap held that long (a game reads the pad once a frame)
-
 // ---- the touch bars: the picture in the middle (x0, w); left: «Меню», up, left|right (halves), down; right:
 // «Старт», «Выбор», B, A - four rows each. Held while touched (one finger: CE has no multi-touch).
 enum { kBarRows = 4 };
 int  BarRow(int y, int screenH);   // 0..3
 int  TouchNes(int x, int y, int x0, int w, int screenW, int screenH, bool* menu);
 
-// ---- the gate (DoomCE's dcontrols, no wheel needed): the game only while the car stands. "Машина стоит, ручник
-// поднят?" before the game and after every pause for moving; only «Да» lets it go. Moving (>= kStandKmh) - a pause
-// whatever the answer; no speed at all (no CAN, no GPS) - the answer alone.
-enum Gate { GATE_PLAY, GATE_ASK, GATE_MOVING };
-enum { kStandKmh = 3, kResumeMs = 1000 };
-struct GateIn { bool speedKnown; int kmh; bool confirmed; };
-Gate GateOf(const GateIn& in);
+// ---- the gate: the passengers' question (the user 2026-12-20: the game is for the back seats, driving too - no
+// speed; the screen asks with the safety text each time it is shown); only «Да» lets it go, a second later.
+enum Gate { GATE_PLAY, GATE_ASK };
+enum { kResumeMs = 1000 };
 struct GateState { Gate gate; int playMs; bool confirmed; };
 void GateInit(GateState* s);
 void GateAnswer(GateState* s, bool yes);
-bool GateStep(GateState* s, GateIn in, int dtMs);   // true - the game runs this step
+bool GateStep(GateState* s, int dtMs);   // true - the game runs this step
 
 // ---- a list's cursor: the pad's d-pad steps it (a press, then repeats while held), A / Start choose, B / the menu
 // key go back. Edges of the NES bits (now against the last frame's).
