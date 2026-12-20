@@ -59,5 +59,11 @@ __attribute ((packed))
 	uint32_t val;
 }unaligned_uint32_t;
 
+#if defined(_MSC_VER) && defined(ARM)
+/* RetroCE: Windows CE on ARM faults on a misaligned word (the sprites' scanline counts are read four at a time
+   from any byte) - MSVC's __unaligned makes it read them byte by byte */
+#define unaligned_uint32_t __unaligned unaligned_uint32_t
+#endif
+
 
 #endif

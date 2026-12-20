@@ -222,7 +222,9 @@ void Nes_Triangle::run( nes_time_t time, nes_time_t end_time )
 		synth.offset( time, delta, output );
 	
 	time += delay;
-	if ( length_counter == 0 || linear_counter == 0 || timer_period < 3 )
+	// RetroCE (from PopNES, github.com/daizu-coder/PopNES, 2026-10-21): a period above 1536 (below ~36 Hz) is held
+	// still too - some games park the triangle there as "silence" and its 32-step staircase buzzes at 1-5 kHz
+	if ( length_counter == 0 || linear_counter == 0 || timer_period < 3 || timer_period > 1536 )
 	{
 		time = end_time;
 	}
