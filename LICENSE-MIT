@@ -1,5 +1,5 @@
 MIT License (RetroCE's own code: the files under native/ that say so - the window retroce.cpp, rcontrols, rcore*,
-rpad, sndout, md/mdrun, md/mdbench, md/stubs.c; not the cores in native/nes and native/md, not VestaCore)
+rpad, rfile, sndout, md/mdrun, md/mdbench, md/stubs.c; not the cores in native/nes and native/md, not VestaCore)
 
 Copyright (c) 2026 the RetroCE authors
 
