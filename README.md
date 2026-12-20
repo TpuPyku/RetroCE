@@ -7,10 +7,15 @@ USB gamepads through our own driver **VestaPad.dll** (the first pad plugged in i
 touch buttons beside the picture (the steering wheel and its keys are not used). Saves (battery and save states) on
 the card.
 
-- No games come with it: put your own ROMs (`*.nes`, `*.md`, `*.bin`, `*.gen`, `*.smd`, `*.sms`, `*.gg`) into a
-  `ROMs` folder on the memory card or USB disk (`\SDMemory\ROMs`, `\USBDevice\ROMs`, one level of subfolders); one
-  list for all consoles. `tools/get_roms.py` fetches free homebrew games for testing (NES: 240p Test Suite, Thwaite,
-  Nova the Squirrel; Mega Drive: 240p Test Suite, Minesweeper-MD, paper-io; Master System: Dragon Blaster).
+- Your own games go into a `ROMs` folder on the memory card, USB disk or built-in memory (`\SDMemory\ROMs`,
+  `\USBDevice\ROMs`, `\SDMMC\ROMs`): NES (`*.nes`) into `ROMs\NES`, Sega (`*.md`, `*.bin`, `*.gen`, `*.smd`, `*.sms`,
+  `*.gg`) into `ROMs\SEGA` (any one level of subfolders works); one list for all consoles. `tools/get_roms.py` fetches free homebrew games for testing (NES: 240p Test Suite, Thwaite,
+  Nova the Squirrel; Mega Drive: 240p Test Suite, Minesweeper-MD, paper-io; Master System: Dragon Blaster) into
+  `RetroCE/ROMs/NES`, `RetroCE/ROMs/SEGA` with a `README.txt` (authors, licences, sources); the installer puts them on
+  the memory card so people see where ROMs go.
+- Gamepad buttons can be changed on screen («Кнопки»: from the game list, or «Кнопки геймпада» in the pause menu):
+  tap a console button, press the pad button. For all games (`RetroCE.ini`) or, from a game, for that game only
+  (`saves\<game>.pad` beside its saves).
 - Gamepads: VestaPad.dll is a HID class driver for the unit's USB stack, any HID gamepad or joystick, up to four at a
   time (two are used; tested layout: PXN-9613, six-button Sega layout from its face and shoulder buttons). RetroCE
   registers it at every start (the unit forgets its registry at boot), so a pad plugged in before RetroCE started has
@@ -19,6 +24,8 @@ the card.
   `RetroCE\VestaPad.dll` (CE) and `RetroCEPC.exe`, `RetroMDPC.exe` (PC, read real gamepads through Windows HID);
   the Sega core alone: `native\md\build_md.bat`; tests: `native\test_retroce.bat`, `native\quality.bat`.
 - How it is made, the cores' patches, the controls: `docs/port.md` (Russian).
+- The source archive shipped with the programs (`RetroCE-src.zip`) and the licence files: `python tools/make_src.py`
+  after the commit, into the build folder `RetroCE\`.
 
 ## Licences: why two programs
 

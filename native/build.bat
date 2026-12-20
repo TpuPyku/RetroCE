@@ -21,10 +21,10 @@ set NES=nes\abstract_file.cpp nes\apu_state.cpp nes\Blip_Buffer.cpp nes\Effects_
  nes\emu2413.cpp nes\emu2413_state.cpp nes\Nes_Namco_Apu.cpp nes\Nes_Oscs.cpp nes\Nes_Ppu.cpp nes\Nes_Ppu_Impl.cpp ^
  nes\Nes_Ppu_Rendering.cpp nes\Nes_State.cpp nes\nes_util.cpp nes\Nes_Vrc6_Apu.cpp nes\Data_Reader.cpp
 set NDEF=/W1 /TP /GR- /Icompat /Ines
-set PSRC=retroce.cpp rcontrols.cpp sndout.cpp rpad.cpp rcore_nes.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" ^
+set PSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_nes.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" ^
  "%CORE%\vlogfile.cpp"
 rem RetroMD.exe (the Sega consoles): the same window without VestaCore (MIT, ours) + PicoDrive (md\build_md.bat's lib)
-set MSRC=retroce.cpp rcontrols.cpp sndout.cpp rpad.cpp rcore_md.cpp
+set MSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_md.cpp
 set DSRC=pad\vestapad.cpp padhid.cpp "%CORE%\vpad.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp"
 for %%d in (obj\arm obj\armdll obj\pc obj\mdexe obj\mdexepc) do if not exist %%d mkdir %%d
 rem PicoDrive's lib: made when missing (famec.c takes ~10 min an architecture), else only its small parts unless "quick"

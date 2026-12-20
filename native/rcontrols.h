@@ -17,11 +17,12 @@ enum {
 // pad_a=1,4 pad_b=2,5 pad_select=11 pad_start=12 pad_menu=home,13
 struct PadMap {
     unsigned long a, b, select, start, menu;
-    // the Mega Drive's (6 buttons; RetroCE.ini md_a=1 md_b=2 md_c=5 md_x=4 md_y=7 md_z=8 md_mode=11; Start: pad_start)
-    unsigned long mdA, mdB, mdC, mdX, mdY, mdZ, mdMode;
+    // the Mega Drive's (6 buttons; RetroCE.ini md_a=1 md_b=2 md_c=5 md_x=4 md_y=7 md_z=8 md_mode=11 md_start=12; an
+    // ini without md_start: pad_start's)
+    unsigned long mdA, mdB, mdC, mdX, mdY, mdZ, mdMode, mdStart;
 };
 void          PadMapDefaults(PadMap* m);
-unsigned long ButtonMask(const char* list);   // "1,4" -> bits 0 and 3; "home" - RPAD_HOME; 0 - nothing valid
+unsigned long ButtonMask(const char* list);   // "1,4" -> bits 0 and 3 (1..31); "home" - RPAD_HOME; 0 - none valid
 enum { kStickDead = 64 };                     // of 127: the stick's travel before it counts as the d-pad
 int NesOfPad(const PadMap& m, const RPadState& s, bool* menu);
 
@@ -84,6 +85,7 @@ void PictureRect(int screenW, int screenH, bool aspect, int* x0, int* w);
 
 // ---- the settings: "key=value" lines (RetroCE.ini); false (out "") - not there
 bool IniValue(const char* text, const char* key, char* out, int cap);
+bool IniSet(char* text, int cap, const char* key, const char* value);   // its line replaced, else added; false: full
 
 // ---- the ROMs: a file name (lower case) a core takes - .nes (RetroCE.exe); .md .bin .gen .smd .sms .gg (RetroMD.exe)
 bool IsRomName(const char* lowerName);

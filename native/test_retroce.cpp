@@ -8,6 +8,7 @@
 #include "tcheck.h"
 #include "rcontrols.h"
 #include "padhid.h"
+#include "rbind.h"
 
 // ---- the gamepad's map
 
@@ -32,7 +33,8 @@ static void TestPadMap()
     CHECK(ButtonMask(" 2 , 5 ") == 18);
     CHECK(ButtonMask("home") == 1UL << RPAD_HOME);
     CHECK(ButtonMask("home,13") == (1UL << RPAD_HOME | 1UL << 12));
-    CHECK(ButtonMask("0,32,x") == 0);          // out of 1..31, not a number: nothing
+    CHECK(ButtonMask("0,32,x") == 0);
+    CHECK(ButtonMask("31") == 1UL << 30);          // out of 1..31, not a number: nothing
     CHECK(ButtonMask("") == 0);
     bool menu;
     CHECK(NesOfPad(m, Pad(0, -1), &menu) == 0 && !menu);
@@ -421,6 +423,131 @@ static void TestSlots()   // the recorded reports through two slots: the driver'
     CHECK(frees == 1);
 }
 
+// ---- the buttons set on the screen (rbind.h)
+
+static void TestIniSet()
+{
+    char t[64] = "a=1\r\npad_a = 1,4\r\npad_ab=7\r\n";
+    char v[16];
+    CHECK(IniSet(t, 64, "pad_a", "3"));
+    CHECK(!strcmp(t, "a=1\r\npad_a=3\r\npad_ab=7\r\n"));
+    CHECK(IniSet(t, 64, "pad_b", "2"));                                    // not there: added
+    CHECK(!strcmp(t, "a=1\r\npad_a=3\r\npad_ab=7\r\npad_b=2\r\n"));
+    char u[16] = "x=1";                                                     // (no line end at the end)
+    CHECK(IniSet(u, 16, "y", "22") && !strcmp(u, "x=1\r\ny=22\r\n"));
+    CHECK(!IniSet(u, 16, "zz", "333") && !strcmp(u, "x=1\r\ny=22\r\n"));   // no room: unchanged
+    CHECK(IniSet(u, 16, "y", "4") && IniValue(u, "y", v, 16) && !strcmp(v, "4") && IniValue(u, "x", v, 16));
+    char e[16] = "";
+    CHECK(IniSet(e, 16, "k", "v") && !strcmp(e, "k=v\r\n"));
+}
+
+static void TestMaskText()
+{
+    char s[64];
+    MaskText(9, s, 64);
+    CHECK(!strcmp(s, "1,4"));
+    MaskText(1UL << RPAD_HOME | 1UL << 12, s, 64);
+    CHECK(!strcmp(s, "13,home"));
+    MaskText(0, s, 64);
+    CHECK(s[0] == 0);
+    MaskText(0x7FFFFFFF, s, 8);                                             // cut, never past cap
+    CHECK(strlen(s) < 8);
+    for (unsigned long m = 1; m < 1UL << 31; m = m * 3 + 1) {
+        MaskText(m, s, 64);
+        CHECK(ButtonMask(s) == m);
+    }
+}
+
+static void TestBindRows()
+{
+    const BindRow* r;
+    CHECK(BindRows(CON_NES, &r) == 5 && !strcmp(r[0].key, "pad_a") && !strcmp(r[4].key, "pad_menu"));
+    CHECK(BindRows(CON_MD, &r) == 9 && !strcmp(r[0].key, "md_a") && !strcmp(r[7].key, "md_start") &&
+          !strcmp(r[8].name, "Menu"));
+}
+
+static void TestPadMapText()
+{
+    PadMap m, d;
+    PadMapDefaults(&d);
+    m = d;
+    PadMapRead(&m, "pad_a=3\r\nmd_z=9\r\npad_b=x\r\n");                     // a bad value: kept
+    CHECK(m.a == 4 && m.mdZ == 256 && m.b == d.b && m.start == d.start && m.mdStart == d.start);
+    m = d;
+    PadMapRead(&m, "pad_start=10\r\n");                                     // an old ini: Sega's Start - pad_start
+    CHECK(m.start == 512 && m.mdStart == 512);
+    m = d;
+    PadMapRead(&m, "pad_start=10\r\nmd_start=6\r\n");
+    CHECK(m.start == 512 && m.mdStart == 32);
+    char t[512] = "sound=0\r\npad_a=7\r\n";
+    m = d;
+    m.a = 1;
+    m.mdC = 1UL << RPAD_HOME;
+    CHECK(PadMapWrite(m, CON_NES, t, 512));
+    char v[32];
+    CHECK(IniValue(t, "sound", v, 32) && !strcmp(v, "0"));                  // the other keys kept
+    CHECK(IniValue(t, "pad_a", v, 32) && !strcmp(v, "1") && IniValue(t, "pad_menu", v, 32) && !strcmp(v, "13,home"));
+    CHECK(!IniValue(t, "md_c", v, 32));                                     // only that console's
+    CHECK(PadMapWrite(m, CON_MD, t, 512) && IniValue(t, "md_c", v, 32) && !strcmp(v, "home"));
+    PadMap back = d;
+    PadMapRead(&back, t);
+    CHECK(!memcmp(&back, &m, sizeof(m)));                                   // the round trip
+    char tiny[20] = "";
+    CHECK(!PadMapWrite(m, CON_MD, tiny, 20));
+}
+
+static void TestPadMapFor()
+{
+    PadMap m, d;
+    PadMapDefaults(&d);
+    CHECK(!PadMapFor(&m, "", NULL) && !memcmp(&m, &d, sizeof(m)));
+    CHECK(!PadMapFor(&m, "pad_a=3\r\n", "") && m.a == 4);                   // the game's empty: the global one
+    CHECK(PadMapFor(&m, "pad_a=3\r\npad_b=6\r\n", "pad_a=2\r\n") && m.a == 2 && m.b == 32);
+}
+
+static void TestBindSet()
+{
+    PadMap m, d;
+    PadMapDefaults(&d);
+    m = d;
+    BindSet(&m, CON_NES, 0, 2);                                             // A <- button 3 (free)
+    CHECK(m.a == 4 && m.b == d.b);
+    BindSet(&m, CON_NES, 1, 2);                                             // B <- 3: A left empty gets B's 2,5
+    CHECK(m.b == 4 && m.a == 18);
+    BindSet(&m, CON_NES, 0, 1);                                             // A <- 2: taken from 2,5, A had it
+    CHECK(m.a == 2 && m.b == 4);
+    m = d;
+    BindSet(&m, CON_NES, 4, 0);                                             // Menu <- 1: A keeps its 4
+    CHECK(m.menu == 1 && m.a == 8 && m.mdA == d.mdA);                       // (the other console's untouched)
+    BindSet(&m, CON_MD, 7, RPAD_HOME);                                      // Sega's Start <- Home (Menu, now 1: kept)
+    CHECK(m.mdStart == 1UL << RPAD_HOME && m.menu == 1 && m.start == d.start);
+    m = d;
+    BindSet(&m, CON_MD, 0, 0);                                              // its own button again: nothing
+    CHECK(!memcmp(&m, &d, sizeof(m)));
+    BindSet(&m, CON_MD, 2, 7);
+    BindSet(&m, CON_NES, 0, 6);
+    BindReset(&m, CON_MD);
+    CHECK(m.mdC == d.mdC && m.mdZ == d.mdZ && m.a == 64);                   // the NES's kept
+    BindReset(&m, CON_NES);
+    CHECK(!memcmp(&m, &d, sizeof(m)));
+}
+
+static void TestBindWait()
+{
+    BindWait w;
+    BindWaitStart(&w, 1);                                                   // button 1 held when asked
+    CHECK(BindWaitStep(&w, 1, 30) == BIND_WAIT);
+    CHECK(BindWaitStep(&w, 1 | 8, 30) == 3);                                // button 4 pressed
+    BindWaitStart(&w, 1);
+    CHECK(BindWaitStep(&w, 0, 30) == BIND_WAIT);                            // let go
+    CHECK(BindWaitStep(&w, 1, 30) == 0);                                    // pressed again: it counts
+    BindWaitStart(&w, 0);
+    CHECK(BindWaitStep(&w, 1UL << RPAD_HOME, 30) == RPAD_HOME);
+    BindWaitStart(&w, 0);
+    CHECK(BindWaitStep(&w, 0, kBindMs - 1) == BIND_WAIT);
+    CHECK(BindWaitStep(&w, 0, 1) == BIND_TIMEOUT);
+}
+
 int main()
 {
     TestPadMap();
@@ -437,5 +564,12 @@ int main()
     TestMisc();
     TestPadLayout();
     TestPadReports();
+    TestIniSet();
+    TestMaskText();
+    TestBindRows();
+    TestPadMapText();
+    TestPadMapFor();
+    TestBindSet();
+    TestBindWait();
     return Done("test_retroce");
 }

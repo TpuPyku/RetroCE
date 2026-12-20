@@ -13,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "rbind.h"
 #include "rcore.h"
+#include "rfile.h"
 #include "rpad.h"
 #include "sndout.h"
 #ifndef RETRO_MD
@@ -88,34 +90,38 @@ static void Log(const char* fmt, ...)
     LogLine(a);
 }
 
-// ---- the settings: RetroCE.ini beside the exe (key=value lines; read only)
+// ---- the settings: RetroCE.ini beside the exe (key=value lines); the screen «Кнопки» writes its keys there (the
+// global binding) or into the game's saves\<name>.pad
 
 static char s_ini[2048];
+
+static void ReadText(const wchar_t* path, char* text, int cap)   // "" - none
+{
+    HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    if (f != INVALID_HANDLE_VALUE) {
+        ReadFile(f, text, cap - 1, &got, NULL);
+        CloseHandle(f);
+    }
+    text[got] = 0;
+}
+
+static void IniPath(wchar_t* path)
+{
+    _snwprintf(path, MAX_PATH, L"%sRetroCE.ini", s_exeDir);
+}
 
 static void IniLoad()
 {
     wchar_t path[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%sRetroCE.ini", s_exeDir);
-    HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD got = 0;
-    if (f != INVALID_HANDLE_VALUE) {
-        ReadFile(f, s_ini, sizeof(s_ini) - 1, &got, NULL);
-        CloseHandle(f);
-    }
-    s_ini[got] = 0;
+    IniPath(path);
+    ReadText(path, s_ini, sizeof(s_ini));
 }
 
 static int IniInt(const char* key, int dflt)
 {
     char v[32];
     return IniValue(s_ini, key, v, sizeof(v)) ? atoi(v) : dflt;
-}
-
-static unsigned long IniButtons(const char* key, unsigned long dflt)
-{
-    char v[64];
-    unsigned long m = IniValue(s_ini, key, v, sizeof(v)) ? ButtonMask(v) : 0;
-    return m ? m : dflt;
 }
 
 // ---- the state
@@ -144,6 +150,7 @@ static int      s_touchNes;          // held by the finger
 static bool     s_touchMenu;
 static int      s_keyNes;            // (the PC) the keyboard's
 static bool     s_keyMenu;
+static unsigned long s_keyPad;       // (the PC) the digit keys as a pad's buttons 1..10 (the binding's tries)
 static ListKeys s_list;
 static RPadShm  s_pads[RPAD_PLAYERS]; // pad 1, pad 2 (the driver's slots in attach order)
 static bool     s_padOn[RPAD_PLAYERS];
@@ -156,10 +163,22 @@ static int  s_nroms, s_sel, s_top, s_rom = -1;
 static wchar_t s_save[MAX_PATH];     // the game's saves: <ROM's folder>saves\<name> (+ .sav / .st0)
 
 // the pause menu
-enum { MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESET, MI_OTHER, MI_EXIT, kMenuItems };
+enum { MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESET, MI_KEYS, MI_OTHER, MI_EXIT, kMenuItems };
 static bool s_menu;
 static int  s_menuSel;
 static const wchar_t* s_note;        // a line under the menu (saved, loaded, failed)
+
+// the screen «Кнопки» (rbind.h): from the list - the global binding of either console; from the pause menu - this
+// game's console, for all games or this one only (its saves\<name>.pad)
+#ifdef RETRO_MD
+enum { kGameCon = CON_MD };
+#else
+enum { kGameCon = CON_NES };
+#endif
+static bool     s_keys, s_gameMap;   // shown; this game has its own binding
+static int      s_keysCon, s_keysSel, s_wait = -1;   // the console; the cursor; the row waiting for a pad button
+static BindWait s_bw;
+static const wchar_t* s_keysNote;
 
 // the sound
 static SRing s_ring;
@@ -171,7 +190,7 @@ static DWORD s_emuUs, s_drawUs, s_frames, s_since;
 // VestaHome
 #ifndef RETRO_MD
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.2", Receive };
+static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3", Receive };
 static LRESULT   s_reply;
 #endif
 
@@ -287,6 +306,23 @@ static void SavePath(const Rom& r)   // <the ROM's folder>saves\<name>, the fold
     CreateDirectory(s_save, NULL);
     wcscat(s_save, L"\\");
     wcscat(s_save, r.name);
+}
+
+static void PadPath(wchar_t* path)   // the game's own binding: saves\<name>.pad
+{
+    _snwprintf(path, MAX_PATH, L"%s.pad", s_save);
+    path[MAX_PATH - 1] = 0;
+}
+
+static void LoadMap(bool game)   // the binding in use: RetroCE.ini's (over the defaults), the game's own over it
+{
+    char own[1024] = "";
+    wchar_t path[MAX_PATH];
+    if (game) {
+        PadPath(path);
+        ReadText(path, own, sizeof(own));
+    }
+    s_gameMap = PadMapFor(&s_map, s_ini, own);
 }
 
 // ---- the picture
@@ -529,6 +565,22 @@ static int PadCount()
     return n;
 }
 
+static unsigned long PadButtons()   // any pad's buttons (the PC: the digit keys' too)
+{
+    unsigned long b = s_keyPad;
+    for (int i = 0; i < RPAD_PLAYERS; i++)
+        b |= s_padOn[i] ? s_pads[i].st.buttons : 0;
+    return b;
+}
+
+static void AddPad(const RPadState& st, int* nes, int* game, bool* menu)   // a pad into the lists' and a player's bits
+{
+    bool m = false;
+    *nes |= NesOfPad(s_map, st, &m);
+    *game |= CorePad(s_map, st, &m);
+    *menu = *menu || m;
+}
+
 // The lists' NES bits (any pad, the touch, the keyboard); game: the players' pads in the system's bits - the pads
 // attached in slot order (one left in slot 2 is player 1), the touch bars and the keyboard player 1's
 static int Input(bool* menu, int* game)
@@ -539,19 +591,21 @@ static int Input(bool* menu, int* game)
     game[0] = CoreOfNes(nes);
     game[1] = 0;
     int slots[RPAD_PLAYERS], n = PadPlayers(s_padOn, RPAD_PLAYERS, slots);
-    for (int i = 0; i < n; i++) {
-        bool m = false;
-        const RPadState& st = s_pads[slots[i]].st;
-        nes |= NesOfPad(s_map, st, &m);
-        game[i] |= CorePad(s_map, st, &m);
-        *menu = *menu || m;
-    }
+    for (int i = 0; i < n; i++)
+        AddPad(s_pads[slots[i]].st, &nes, &game[i], menu);
+#ifndef UNDER_CE
+    RPadState keys;   // (the digit keys: player 1's pad)
+    memset(&keys, 0, sizeof(keys));
+    keys.buttons = s_keyPad;
+    keys.hat = -1;
+    AddPad(keys, &nes, &game[0], menu);
+#endif
     return nes;
 }
 
 // ---- the screens: the ROMs, none, the gate's pause, the menu
 
-enum { kRowY = 90, kRowH = 52, kRows = 6, kRowW = 520, kExitW = 110, kExitH = 70, kPageX = 690 };
+enum { kRowY = 90, kRowH = 52, kRows = 6, kRowW = 520, kExitW = 110, kExitH = 70, kPageX = 690, kKeysBtnW = 130 };
 
 static void Notice(const wchar_t* title, const wchar_t* text)   // a screen of a title and a line, «Выход»
 {
@@ -564,10 +618,10 @@ static void Notice(const wchar_t* title, const wchar_t* text)   // a screen of a
 static void PadHint(int y)
 {
     int n = PadCount();
-    wchar_t t[40];
-    _snwprintf(t, 40, L"Геймпадов: %d (второй — игрок 2)", n);
-    t[39] = 0;
-    Text(n > 1 ? t : n ? L"Геймпад подключён" : L"Геймпад не найден: вставьте его в USB ГУ (уже вставлен — выньте и "
+    wchar_t t[80];
+    _snwprintf(t, 80, L"Геймпадов: %d (второй — игрок 2). Их кнопки — «Выбор» или «Кнопки» вверху", n);
+    t[79] = 0;
+    Text(n > 1 ? t : n ? L"Геймпад подключён. Его кнопки — «Выбор» на геймпаде или «Кнопки» вверху" : L"Геймпад не найден: вставьте его в USB ГУ (уже вставлен — выньте и "
          L"вставьте снова)", 20, y, kW - 40, 30, s_small, n ? RGB(140, 255, 160) : RGB(180, 180, 180),
          DT_CENTER | DT_TOP | DT_SINGLELINE);
 }
@@ -576,6 +630,7 @@ static void DrawPick()
 {
     Fill(0, 0, kW, kH, 0x101010);
     Button(0, 0, kExitW, kExitH, L"Выход", 0x303030, s_btn);
+    Button(kW - kKeysBtnW, 0, kKeysBtnW, kExitH, L"Кнопки", 0x303030, s_btn);
     Text(L"Во что играем?", 0, 12, kW, 60, s_big, RGB(255, 210, 80), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     s_top = ListTop(s_sel, s_nroms, kRows, s_top);
     for (int i = 0; i < kRows && s_top + i < s_nroms; i++) {
@@ -592,9 +647,10 @@ static void DrawPick()
 
 static void DrawNoRom()
 {
-    Notice(L"Нет игр", L"Положите свои игры NES (*.nes) или Sega (*.md, *.bin, *.gen, *.smd, *.sms, *.gg) в папку "
-           L"ROMs на карте памяти или USB-диске "
-           L"(\\SDMemory\\ROMs, \\USBDevice\\ROMs) и откройте снова");
+    Notice(L"Нет игр", L"Положите свои игры в папку ROMs на карте памяти, USB-диске или во встроенной памяти "
+           L"(\\SDMemory\\ROMs, \\USBDevice\\ROMs, \\SDMMC\\ROMs): Денди (*.nes) — в ROMs\\NES, Sega (*.md, *.bin, "
+           L"*.gen, *.smd, *.sms, *.gg) — в ROMs\\SEGA. Потом откройте снова");
+    Button(kW - kKeysBtnW, 0, kKeysBtnW, kExitH, L"Кнопки", 0x303030, s_btn);
     PadHint(kH - 40);
 }
 
@@ -631,7 +687,7 @@ static void DrawPause()
 }
 
 static const wchar_t* const kMenuText[kMenuItems] = {
-    L"Продолжить", L"Сохранить игру", L"Загрузить игру", L"Сброс", L"Другая игра", L"Выход"
+    L"Продолжить", L"Сохранить игру", L"Загрузить игру", L"Сброс", L"Кнопки геймпада", L"Другая игра", L"Выход"
 };
 enum { kMenuX = 230, kMenuY = 40, kMenuW = 340, kMenuH = 58 };
 
@@ -715,7 +771,8 @@ static void StartRom(int i)
     s_rom = i;
     SavePath(s_roms[i]);
     CoreLoadBattery(s_save);
-    Log("rom %S, battery %d", s_roms[i].path, CoreHasBattery() ? 1 : 0);
+    LoadMap(true);
+    Log("rom %S, battery %d, its own buttons %d", s_roms[i].path, CoreHasBattery() ? 1 : 0, s_gameMap ? 1 : 0);
     s_scr = SC_GAME;
     s_menu = false;
     s_barsDirty = true;
@@ -733,12 +790,14 @@ static void EndRom()
     CoreClose();
     s_rom = -1;
     s_scr = s_nroms ? SC_PICK : SC_NOROM;
+    LoadMap(false);
 #ifdef RETRO_MD
     Quit();   // (the child: back to RetroCE.exe's list - kExitList)
 #endif
 }
 
 static void Answer(bool yes);
+static void KeysOpen(int console);
 
 static void MenuDo(int item)
 {
@@ -755,6 +814,7 @@ static void MenuDo(int item)
         }
         break;
     case MI_RESET:    CoreReset(); s_menu = false; s_barsDirty = true; break;
+    case MI_KEYS:     KeysOpen(kGameCon); break;
     case MI_OTHER:    EndRom(); break;
     default:          s_exitCode = kExitQuit; Quit(); break;
     }
@@ -768,6 +828,245 @@ static ListMove ListInput(int* sel, int n, int nes, bool menuKey, int dtMs)   //
     return m;
 }
 
+// ---- the screen «Кнопки»: the console's rows (two columns past five), then «По умолчанию» and two choices - the
+// console (from the list) or for all games / only this one (from the pause menu). A row chosen waits for a pad button.
+
+enum { kKeysY = 76, kKeysH = 60, kKeysBarY = 404, kKeysBarH = 70, kKeysBarW = 250 };
+
+static bool ExitTap(int x, int y);
+
+static int KeysRows()
+{
+    const BindRow* r;
+    return BindRows(s_keysCon, &r);
+}
+
+static void KeysRect(int i, RECT* rc)   // item i: a row, then the bar's three
+{
+    int n = KeysRows(), cols = n > 5 ? 2 : 1, per = (n + cols - 1) / cols, w = cols == 1 ? kRowW : 370;
+    if (i >= n) {
+        SetRect(rc, 10 + (i - n) * 265, kKeysBarY, 10 + (i - n) * 265 + kKeysBarW, kKeysBarY + kKeysBarH);
+        return;
+    }
+    int x = cols == 1 ? (kW - kRowW) / 2 : 20 + i / per * 390, y = kKeysY + i % per * kKeysH;
+    SetRect(rc, x, y, x + w, y + kKeysH);
+}
+
+static void KeysOpen(int console)
+{
+    s_keys = true;
+    s_keysCon = console;
+    s_keysSel = 0;
+    s_wait = -1;
+    s_keysNote = NULL;
+}
+
+static void KeysClose()
+{
+    s_keys = false;
+    s_wait = -1;
+    s_barsDirty = true;
+}
+
+static void KeysSave()   // the console's keys: into the game's .pad (its own binding) or RetroCE.ini
+{
+    wchar_t path[MAX_PATH];
+    char own[1024] = "";
+    char* text = s_gameMap ? own : s_ini;
+    int cap = s_gameMap ? sizeof(own) : sizeof(s_ini);
+    if (s_gameMap)
+        PadPath(path);
+    else
+        IniPath(path);
+    bool ok = PadMapWrite(s_map, s_keysCon, text, cap) && RFileWrite(path, text, (long)strlen(text));
+    s_keysNote = ok ? NULL : L"Не сохранилось";
+    Log("buttons: %s %s", s_gameMap ? "the game's" : "global", ok ? "saved" : "not saved");
+}
+
+static void KeysChoice(int which)   // the bar's 2nd / 3rd: the console (the list); all games / this one (a game)
+{
+    if (s_scr != SC_GAME) {
+        s_keysCon = which ? CON_MD : CON_NES;
+        return;
+    }
+    if (which == (s_gameMap ? 1 : 0))
+        return;
+    wchar_t path[MAX_PATH];
+    PadPath(path);
+    if (which) {
+        s_gameMap = true;   // (the global binding copied as the game's own)
+        KeysSave();
+    } else {
+        DeleteFile(path);
+        LoadMap(true);
+    }
+}
+
+static bool PadAny()
+{
+#ifdef UNDER_CE
+    return PadCount() > 0;
+#else
+    return true;   // (the digit keys)
+#endif
+}
+
+static void KeysDo(int item)
+{
+    int n = KeysRows();
+    s_keysNote = NULL;
+    if (item < n && !PadAny()) {
+        s_keysNote = L"Геймпад не найден: вставьте его в USB";
+    } else if (item < n) {
+        s_wait = item;
+        BindWaitStart(&s_bw, PadButtons());
+    } else if (item == n) {
+        BindReset(&s_map, s_keysCon);
+        KeysSave();
+    } else {
+        KeysChoice(item - n - 1);
+    }
+}
+
+static void KeysWait(int dtMs)   // a pad button pressed: the row's; none in kBindMs - given up
+{
+    int b = BindWaitStep(&s_bw, PadButtons(), dtMs);
+    if (b == BIND_WAIT)
+        return;
+    if (b >= 0) {
+        BindSet(&s_map, s_keysCon, s_wait, b);
+        KeysSave();
+    } else {
+        s_keysNote = L"Время вышло: кнопка не нажата";
+    }
+    s_wait = -1;
+    s_list.last = -1;   // (the button still held: not a press of the row's new meaning)
+}
+
+static void KeysStep(int nes, bool menuKey, int dtMs)
+{
+    if (s_wait >= 0) {
+        ListStep(&s_list, nes, menuKey, dtMs);
+        KeysWait(dtMs);
+        return;
+    }
+    ListMove m = ListInput(&s_keysSel, KeysRows() + 3, nes, menuKey, dtMs);
+    if (m == LIST_BACK)
+        KeysClose();
+    else if (m == LIST_CHOOSE)
+        KeysDo(s_keysSel);
+}
+
+static void KeysTap(int x, int y)
+{
+    POINT pt = { x, y };
+    RECT rc;
+    if (s_wait >= 0) {
+        s_wait = -1;
+        s_keysNote = L"Отменено";
+        return;
+    }
+    if (ExitTap(x, y)) {
+        KeysClose();
+        return;
+    }
+    for (int i = 0; i < KeysRows() + 3; i++) {
+        KeysRect(i, &rc);
+        if (PtInRect(&rc, pt)) {
+            s_keysSel = i;
+            KeysDo(i);
+            return;
+        }
+    }
+}
+
+static void RowName(const char* name, wchar_t* out)   // A, B... ; Start, Select, Menu in Russian (out: 16)
+{
+    static const struct { const char* en; const wchar_t* ru; } kRu[] = {
+        { "Start", L"Старт" }, { "Select", L"Выбор" }, { "Menu", L"Меню" },
+    };
+    MultiByteToWideChar(CP_ACP, 0, name, -1, out, 16);
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(name, kRu[i].en))
+            wcscpy(out, kRu[i].ru);
+}
+
+static void MaskName(unsigned long mask, wchar_t* out, int cap)   // "№ 1, 4", "№ 13, Home"
+{
+    char t[96];
+    MaskText(mask, t, sizeof(t));
+    int n = _snwprintf(out, cap, mask & ~(1UL << RPAD_HOME) ? L"№ " : L"");
+    for (char* p = strtok(t, ","); p && n >= 0 && n < cap; p = strtok(NULL, ",")) {
+        int k = _snwprintf(out + n, cap - n, L"%s%S", n > 2 ? L", " : L"", strcmp(p, "home") ? p : "Home");
+        n = k < 0 ? cap : n + k;
+    }
+    out[cap - 1] = 0;
+}
+
+static void Frame3(const RECT& r, DWORD c)   // the pad's cursor: a frame round an item
+{
+    Fill(r.left, r.top, r.right - r.left, 3, c);
+    Fill(r.left, r.bottom - 3, r.right - r.left, 3, c);
+    Fill(r.left, r.top, 3, r.bottom - r.top, c);
+    Fill(r.right - 3, r.top, 3, r.bottom - r.top, c);
+}
+
+static void KeysLine(const BindRow* rows)   // under the rows: the wait's prompt, a note or the hint
+{
+    wchar_t t[160], name[16];
+    const wchar_t* line = t;
+    if (s_wait >= 0) {
+        RowName(rows[s_wait].name, name);
+        _snwprintf(t, 160, L"Нажмите кнопку на геймпаде для «%s» (%d с). Коснитесь экрана — отмена", name,
+                   (s_bw.leftMs + 999) / 1000);
+        t[159] = 0;
+    } else if (s_keysNote) {
+        line = s_keysNote;
+    } else {
+        line = s_scr != SC_GAME ? L"Коснитесь строки и нажмите кнопку на геймпаде. Крестовина и стик — как были" :
+               s_gameMap ? L"Эти кнопки — только для этой игры" : L"Эти кнопки — для всех игр";
+    }
+    Text(line, 10, kKeysY + 5 * kKeysH, kW - 20, kKeysBarY - kKeysY - 5 * kKeysH, s_small,
+         s_wait >= 0 ? RGB(255, 210, 80) : RGB(200, 200, 200), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void KeysItem(int i, const BindRow* rows, const RECT& r)   // a row: its name, its pad buttons
+{
+    wchar_t name[16], buttons[64];
+    RowName(rows[i].name, name);
+    MaskName(s_map.*rows[i].field, buttons, 64);
+    Fill(r.left + 3, r.top + 3, r.right - r.left - 6, r.bottom - r.top - 6, i == s_wait ? 0x8A6A10 : 0x303030);
+    Text(name, r.left + 20, r.top, 200, kKeysH, s_mid, RGB(255, 255, 255), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    Text(i == s_wait ? L"нажмите…" : buttons, r.left, r.top, r.right - r.left - 20, kKeysH, s_mid,
+         RGB(170, 200, 255), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void DrawKeys()
+{
+    static const wchar_t* const kBar[2][3] = {
+        { L"По умолчанию", L"Денди", L"Sega" }, { L"По умолчанию", L"Для всех игр", L"Только для этой игры" },
+    };
+    const BindRow* rows;
+    int n = BindRows(s_keysCon, &rows), game = s_scr == SC_GAME ? 1 : 0;
+    int on = game ? (s_gameMap ? 1 : 0) : s_keysCon == CON_MD ? 1 : 0;
+    Fill(0, 0, kW, kH, 0x101010);
+    Button(0, 0, kExitW, kExitH, L"Назад", 0x303030, s_btn);
+    Text(s_keysCon == CON_MD ? L"Кнопки геймпада: Sega" : L"Кнопки геймпада: Денди", kExitW, 0, kW - 2 * kExitW,
+         kExitH, s_mid, RGB(255, 210, 80), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    for (int i = 0; i < n + 3; i++) {
+        RECT r;
+        KeysRect(i, &r);
+        if (i < n)
+            KeysItem(i, rows, r);
+        else
+            Button(r.left, r.top, r.right - r.left, r.bottom - r.top, kBar[game][i - n],
+                   i > n && i - n - 1 == on ? 0x208A30 : 0x303030, s_btn);
+        if (i == s_keysSel && s_wait < 0)
+            Frame3(r, 0xFFD050);
+    }
+    KeysLine(rows);
+}
+
 static void MenuStep(int nes, bool menuKey, int dtMs)
 {
     ListMove m = ListInput(&s_menuSel, kMenuItems, nes, menuKey, dtMs);
@@ -775,10 +1074,18 @@ static void MenuStep(int nes, bool menuKey, int dtMs)
         MenuDo(m == LIST_BACK ? MI_CONTINUE : s_menuSel);
 }
 
+static int PickCon()   // the console of the game under the cursor
+{
+    return s_nroms && s_roms[s_sel].sega ? CON_MD : CON_NES;
+}
+
 static void PickStep(int nes, bool menuKey, int dtMs)
 {
+    bool keys = (nes & ~s_list.last & NES_SELECT) != 0;   // «Выбор»: the screen «Кнопки»
     if (ListInput(&s_sel, s_nroms, nes, menuKey, dtMs) == LIST_CHOOSE && s_nroms)
         StartRom(s_sel);
+    else if (keys)
+        KeysOpen(PickCon());
 }
 
 // ---- the frame
@@ -868,9 +1175,15 @@ static void Paused(int nes, bool menuKey, int dtMs)   // the gate's question: th
 static void MenuFrame(int nes, bool menuKey, int dtMs)
 {
     Sound(false);
-    MenuStep(nes, menuKey, dtMs);
+    if (s_keys)
+        KeysStep(nes, menuKey, dtMs);
+    else
+        MenuStep(nes, menuKey, dtMs);
     if (s_menu && s_scr == SC_GAME) {
-        DrawMenu();
+        if (s_keys)
+            DrawKeys();
+        else
+            DrawMenu();
         Blit();
         Sleep(kIdleMs);
     }
@@ -916,6 +1229,8 @@ static void ChildFrame()   // RetroMD.exe runs a Sega game: its end awaited (bac
     s_child = NULL;
     s_rom = -1;
     Log("child: ended (%lu)", code);
+    IniLoad();   // (its screen «Кнопки» may have changed RetroCE.ini)
+    LoadMap(false);
     if (code == kExitQuit) {
         Quit();
         return;
@@ -944,13 +1259,16 @@ static void Frame()
     bool menuKey;
     int game[RPAD_PLAYERS];
     int nes = Input(&menuKey, game);
-    if (s_scr == SC_PICK) {
-        PickStep(nes, menuKey, dtMs);
-        if (s_scr == SC_PICK)
-            DrawPick();
-    } else {
+    if (s_keys)
+        KeysStep(nes, menuKey, dtMs);
+    else
+        PickStep(nes, menuKey, dtMs);   // (no games: only «Выбор» - the screen «Кнопки»)
+    if (s_keys)
+        DrawKeys();
+    else if (s_scr == SC_PICK)
+        DrawPick();
+    else if (s_scr == SC_NOROM)
         DrawNoRom();
-    }
     Blit();
     Sleep(kIdleMs);
 }
@@ -1098,6 +1416,10 @@ static void PickTap(int x, int y)
         Quit();
         return;
     }
+    if (x >= kW - kKeysBtnW && y < kExitH) {
+        KeysOpen(PickCon());
+        return;
+    }
     if (s_scr != SC_PICK)
         return;
     if (x >= kPageX && s_nroms > kRows) {   // a page up / down
@@ -1136,7 +1458,9 @@ static void MenuTap(int x, int y)
 
 static void TouchDown(int x, int y)
 {
-    if (s_scr != SC_GAME)
+    if (s_keys && (s_scr != SC_GAME || s_running))
+        KeysTap(x, y);
+    else if (s_scr != SC_GAME)
         PickTap(x, y);
     else if (!s_running)
         PauseTap(x, y);
@@ -1171,6 +1495,10 @@ static void PcKey(WPARAM k, bool down, LPARAM lp)
     bool menu;
     int nes = NesOfVk(k, &menu);
     s_keyNes = down ? s_keyNes | nes : s_keyNes & ~nes;
+    if (k >= '0' && k <= '9') {   // the digit keys: a pad's buttons 1..9, 10
+        unsigned long b = 1UL << (k == '0' ? 9 : k - '1');
+        s_keyPad = down ? s_keyPad | b : s_keyPad & ~b;
+    }
     if (menu)
         s_keyMenu = down;
     if (!down || (lp & 0x40000000))
@@ -1260,19 +1588,7 @@ static bool Surface()   // the 32-bit picture drawn into
 
 static void Settings()
 {
-    PadMapDefaults(&s_map);
-    s_map.a = IniButtons("pad_a", s_map.a);
-    s_map.b = IniButtons("pad_b", s_map.b);
-    s_map.select = IniButtons("pad_select", s_map.select);
-    s_map.start = IniButtons("pad_start", s_map.start);
-    s_map.menu = IniButtons("pad_menu", s_map.menu);
-    s_map.mdA = IniButtons("md_a", s_map.mdA);
-    s_map.mdB = IniButtons("md_b", s_map.mdB);
-    s_map.mdC = IniButtons("md_c", s_map.mdC);
-    s_map.mdX = IniButtons("md_x", s_map.mdX);
-    s_map.mdY = IniButtons("md_y", s_map.mdY);
-    s_map.mdZ = IniButtons("md_z", s_map.mdZ);
-    s_map.mdMode = IniButtons("md_mode", s_map.mdMode);
+    LoadMap(false);
     CoreSettings(s_ini);
     s_sndOn = IniInt("sound", 1) != 0;
 #ifdef UNDER_CE

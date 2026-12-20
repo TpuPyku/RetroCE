@@ -1,5 +1,6 @@
 // rcontrols.cpp - RetroCE's own code, MIT licence (LICENSE-MIT): the controls, the gate, the lists, the pacing, the sound's ring (rcontrols.h)
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rcontrols.h"
@@ -20,6 +21,7 @@ void PadMapDefaults(PadMap* m)
     m->mdY = ButtonMask("7");
     m->mdZ = ButtonMask("8");
     m->mdMode = ButtonMask("11");
+    m->mdStart = ButtonMask("12");
 }
 
 unsigned long ButtonMask(const char* list)
@@ -37,7 +39,7 @@ unsigned long ButtonMask(const char* list)
         long n = strtol(p, &end, 10);
         if (end == p)
             break;
-        if (n >= 1 && n < RPAD_HOME)
+        if (n >= 1 && n <= RPAD_HOME)   // (buttons 1..31; bit 31 - Home)
             mask |= 1UL << (n - 1);
         p = end;
     }
@@ -282,21 +284,50 @@ static void CopyValue(const char* v, const char* end, char* out, int cap)   // t
     out[n] = 0;
 }
 
-bool IniValue(const char* text, const char* key, char* out, int cap)
+static const char* KeyLine(const char* text, const char* key, const char** eq)   // the key's line, its '='; NULL
 {
     size_t kl = strlen(key);
-    out[0] = 0;
     for (const char* p = text; *p; ) {
         p += strspn(p, " \t\r\n");
         const char* e = LineEnd(p);
-        const char* eq = p + kl + strspn(p + kl, " ");
-        if (!strncmp(p, key, kl) && *eq == '=') {
-            CopyValue(eq + 1, e, out, cap);
-            return true;
-        }
+        *eq = p + kl;
+        if (!strncmp(p, key, kl) && *(*eq += strspn(*eq, " ")) == '=')
+            return p;
         p = e;
     }
-    return false;
+    return NULL;
+}
+
+bool IniValue(const char* text, const char* key, char* out, int cap)
+{
+    const char* eq;
+    out[0] = 0;
+    if (!KeyLine(text, key, &eq))
+        return false;
+    CopyValue(eq + 1, LineEnd(eq), out, cap);
+    return true;
+}
+
+bool IniSet(char* text, int cap, const char* key, const char* value)
+{
+    const char* eq;
+    char* at = (char*)KeyLine(text, key, &eq);
+    size_t len = strlen(text), cut = 0;
+    char line[160];
+    if (at) {
+        cut = strcspn(at, "\r\n");
+        _snprintf(line, sizeof(line), "%s=%s", key, value);
+    } else {   // (added; after a last line with no line end: one first)
+        at = text + len;
+        _snprintf(line, sizeof(line), "%s%s=%s\r\n", len && text[len - 1] != '\n' ? "\r\n" : "", key, value);
+    }
+    line[sizeof(line) - 1] = 0;
+    size_t put = strlen(line);
+    if (len - cut + put >= (size_t)cap)
+        return false;
+    memmove(at + put, at + cut, len - (at - text) - cut + 1);
+    memcpy(at, line, put);
+    return true;
 }
 
 static bool EndsWith(const char* s, const char* const* ends, int n)
