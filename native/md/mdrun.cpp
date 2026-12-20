@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "mdrun.h"
+#include "../rfile.h"
 extern "C" {
 #include "pico/pico_int.h"
 #include "pico/state.h"
@@ -38,39 +39,6 @@ extern "C" void emu_video_mode_change(int start_line, int line_count, int start_
 static void WriteSound(int len)   // bytes of mono samples in s_snd
 {
     s_sndLen = len / 2 > kSndMax ? kSndMax : len / 2;
-}
-
-static unsigned char* ReadAll(const wchar_t* path, long cap, long* len)   // NULL: none, or bigger than cap
-{
-    HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return NULL;
-    DWORD size = GetFileSize(f, NULL), got = 0;
-    unsigned char* data = size && size <= (DWORD)cap ? (unsigned char*)malloc(size) : NULL;
-    if (data && (!ReadFile(f, data, size, &got, NULL) || got != size)) {
-        free(data);
-        data = NULL;
-    }
-    CloseHandle(f);
-    *len = (long)size;
-    return data;
-}
-
-static bool WriteAll(const wchar_t* path, const void* data, long len)
-{
-    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    DWORD put = 0;
-    if (f == INVALID_HANDLE_VALUE)
-        return false;
-    bool ok = WriteFile(f, data, (DWORD)len, &put, NULL) && put == (DWORD)len;
-    CloseHandle(f);
-    return ok;
-}
-
-static void Path(wchar_t* out, const wchar_t* base, const wchar_t* ext)
-{
-    _snwprintf(out, MAX_PATH, L"%s%s", base, ext);
-    out[MAX_PATH - 1] = 0;
 }
 
 // The core tells the Game Gear (and SG/SC) from the Master System by the name's extension only
@@ -109,7 +77,7 @@ bool MdOpen(const wchar_t* path, bool sixButton, char* err, int errCap)
 {
     MdClose();
     long len = 0;
-    unsigned char* rom = ReadAll(path, kMdMaxRom + 0x200, &len);   // (+ an SMD file's header)
+    unsigned char* rom = RFileRead(path, kMdMaxRom + 0x200, &len);   // (+ an SMD file's header)
     if (!rom) {
         _snprintf(err, errCap, len > kMdMaxRom + 0x200 ? "the file is over 8 MB" : "cannot read the file");
         return false;
@@ -239,8 +207,8 @@ bool MdSaveBattery(const wchar_t* base)
     if (!HasSram() || !memcmp(s_battery, Pico.sv.data, Pico.sv.size))
         return false;   // (none, or unchanged)
     wchar_t p[MAX_PATH];
-    Path(p, base, L".srm");
-    if (!WriteAll(p, Pico.sv.data, Pico.sv.size))
+    RFilePath(p, base, L".srm");
+    if (!RFileWrite(p, Pico.sv.data, Pico.sv.size))
         return false;
     memcpy(s_battery, Pico.sv.data, Pico.sv.size);
     return true;
@@ -251,9 +219,9 @@ void MdLoadBattery(const wchar_t* base)
     if (!HasSram())
         return;
     wchar_t p[MAX_PATH];
-    Path(p, base, L".srm");
+    RFilePath(p, base, L".srm");
     long len = 0;
-    unsigned char* data = ReadAll(p, Pico.sv.size, &len);
+    unsigned char* data = RFileRead(p, Pico.sv.size, &len);
     if (!data)
         return;
     memcpy(Pico.sv.data, data, len);
@@ -319,8 +287,8 @@ bool MdSaveState(const wchar_t* base)
     MemFile f = { NULL, 0, 0, 0 };
     bool ok = PicoStateFP(&f, 1, MemRead, MemWrite, MemEof, MemSeek) == 0 && f.len > 0;
     wchar_t p[MAX_PATH];
-    Path(p, base, L".st0");
-    ok = ok && WriteAll(p, f.data, f.len);
+    RFilePath(p, base, L".st0");
+    ok = ok && RFileWrite(p, f.data, f.len);
     free(f.data);
     return ok;
 }
@@ -330,9 +298,9 @@ bool MdLoadState(const wchar_t* base)
     if (!s_open)
         return false;
     wchar_t p[MAX_PATH];
-    Path(p, base, L".st0");
+    RFilePath(p, base, L".st0");
     long len = 0;
-    unsigned char* data = ReadAll(p, kStateMax, &len);
+    unsigned char* data = RFileRead(p, kStateMax, &len);
     if (!data)
         return false;
     MemFile f = { data, len, len, 0 };
@@ -344,6 +312,6 @@ bool MdLoadState(const wchar_t* base)
 bool MdHasState(const wchar_t* base)
 {
     wchar_t p[MAX_PATH];
-    Path(p, base, L".st0");
+    RFilePath(p, base, L".st0");
     return GetFileAttributes(p) != 0xFFFFFFFF;
 }

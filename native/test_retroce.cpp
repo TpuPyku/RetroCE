@@ -359,6 +359,27 @@ static void TestPlayers()
     CHECK(!wcscmp(n, L"VestaPad2"));
 }
 
+static void TestRead()   // a slot read by name: none while nobody publishes, then the publisher's state
+{
+    RPadShm out;
+    CHECK(!RPadRead(-1, &out) && !RPadRead(RPAD_SLOTS, &out));
+    CHECK(!RPadRead(3, &out));
+    HANDLE map = NULL;
+    VPadShm* shm = VPadPublishSlot(3, &map);
+    CHECK(shm != NULL);
+    if (!shm)
+        return;
+    VPadShm in;
+    memset(&in, 0, sizeof(in));
+    in.connected = 1;
+    in.st.buttons = 0x21;
+    VPadPut(shm, in);
+    CHECK(RPadRead(3, &out) && out.st.buttons == 0x21);
+    in.connected = 0;
+    VPadPut(shm, in);
+    CHECK(!RPadRead(3, &out));
+}
+
 static void TestSlots()   // the recorded reports through two slots: the driver's writer, our reader, two players
 {
     CHECK(sizeof(RPadShm) == sizeof(VPadShm) && offsetof(RPadShm, st) == offsetof(VPadShm, st) &&
@@ -406,6 +427,7 @@ int main()
     TestMdPad();
     TestPlayers();
     TestSlots();
+    TestRead();
     TestUnstuck();
     TestTouch();
     TestGate();

@@ -38,26 +38,25 @@ void RPadSlotName(int slot, wchar_t* out)
     }
 }
 
+static const RPadShm* Open(int slot)   // the slot's view; NULL while nobody publishes there
+{
+    wchar_t name[16];
+    RPadSlotName(slot, name);
+    HANDLE map = CreateFileMapping(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(RPadShm), name);
+    if (!map)
+        return NULL;
+    const RPadShm* view = GetLastError() == ERROR_ALREADY_EXISTS ?   // (not made by a reader)
+        (const RPadShm*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : NULL;
+    CloseHandle(map);   // (a view keeps the mapping)
+    return view;
+}
+
 bool RPadRead(int slot, RPadShm* out)
 {
-    static HANDLE map[RPAD_SLOTS];
     static const RPadShm* shm[RPAD_SLOTS];
     if (slot < 0 || slot >= RPAD_SLOTS)
         return false;
-    if (!shm[slot]) {
-        wchar_t name[16];
-        RPadSlotName(slot, name);
-        map[slot] = CreateFileMapping(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(RPadShm), name);
-        if (!map[slot])
-            return false;
-        if (GetLastError() != ERROR_ALREADY_EXISTS) {   // (nobody publishes there: not made by a reader)
-            CloseHandle(map[slot]);
-            map[slot] = NULL;
-            return false;
-        }
-        shm[slot] = (const RPadShm*)MapViewOfFile(map[slot], FILE_MAP_READ, 0, 0, 0);
-        if (!shm[slot])
-            return false;
-    }
-    return RPadCopy(shm[slot], out) && out->connected;
+    if (!shm[slot])
+        shm[slot] = Open(slot);
+    return shm[slot] && RPadCopy(shm[slot], out) && out->connected;
 }

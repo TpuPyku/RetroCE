@@ -163,22 +163,16 @@ static DWORD WINAPI Reader(LPVOID arg)   // one pad in its slot, till unplugged
     return 0;
 }
 
-static int FreeSlot()   // (under the lock) the lowest slot without a pad; -1 none
-{
-    for (int i = 0; i < kSlots; i++)
-        if (!s_slot[i].path[0])
-            return i;
-    return -1;
-}
-
 static void Scan()   // the pads plugged since: a slot and a reader each
 {
     for (;;) {
         Pad pad;
         wchar_t path[MAX_PATH];
         EnterCriticalSection(&s_lock);
-        int slot = FreeSlot();
-        bool found = slot >= 0 && Find(&pad, path);
+        int slot = 0;
+        while (slot < kSlots && s_slot[slot].path[0])   // (the lowest slot without a pad)
+            slot++;
+        bool found = slot < kSlots && Find(&pad, path);
         if (found)
             wcscpy(s_slot[slot].path, path);
         LeaveCriticalSection(&s_lock);

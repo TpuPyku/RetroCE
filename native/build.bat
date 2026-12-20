@@ -37,10 +37,10 @@ call md\build_md.bat %MDQ% || goto fail
 if not exist "%OUT%" mkdir "%OUT%"
 
 set CEDEF=/DUNICODE /D_UNICODE /DUNDER_CE=0x420 /D_WIN32_WCE=0x420 /DWINCE /DARM /D_ARM_ /DARMV4 /DNDEBUG /I"%SDK%\Include" /I"%VC%\ce\include"
-set ARMNES=%NES% nesrun.cpp
-set PCNES=%NES% nesrun.cpp
-if "%1"=="quick" if exist obj\arm\Nes_Core.obj set ARMNES=nesrun.cpp
-if "%1"=="quick" if exist obj\pc\Nes_Core.obj set PCNES=nesrun.cpp
+set ARMNES=%NES% nesrun.cpp rfile.cpp
+set PCNES=%NES% nesrun.cpp rfile.cpp
+if "%1"=="quick" if exist obj\arm\Nes_Core.obj set ARMNES=nesrun.cpp rfile.cpp
+if "%1"=="quick" if exist obj\pc\Nes_Core.obj set PCNES=nesrun.cpp rfile.cpp
 echo === ARM (Windows CE): the NES core
 "%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /GS- /c %ARMNES% /Foobj\arm\ %NDEF% /Icompat\ce /FIce_compat.h %CEDEF%
 if errorlevel 1 goto fail

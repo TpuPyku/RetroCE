@@ -4,7 +4,7 @@ rem FAME/C 68000 + CZ80, no 32X / Mega-CD / Pico / SVP) with Visual Studio 2005 
 rem desktop (x86), the API mdrun.cpp over it and the bench mdbench:
 rem   ..\obj\mdarm\*.obj + ..\obj\mdarm\mdcore.lib, ..\obj\mdbench.exe        (ARM, Windows CE)
 rem   ..\obj\mdpc\*.obj  + ..\obj\mdpc\mdcore.lib,  ..\obj\mdbenchpc.exe      (x86)
-rem mdcore.lib = the core + stubs.c + mdrun.cpp: link it with mdrun.h's user. "quick": the core's objects kept when
+rem mdcore.lib = the core + stubs.c + mdrun.cpp + ..\rfile.cpp: link it with mdrun.h's user. "quick": the core's objects kept when
 rem there (famec.c alone takes minutes; every compiler run leaks kernel memory on this PC - few runs on purpose).
 setlocal
 if "%VS8%"=="" set VS8=C:\Program Files (x86)\Microsoft Visual Studio 8
@@ -32,7 +32,7 @@ echo === ARM (Windows CE): PicoDrive's core
 "%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /GS- /c %ARMCORE% /Foobj\mdarm\ %MDDEF% /DNO_ERRNO_H %CEDEF%
 if errorlevel 1 goto fail
 echo === ARM (Windows CE): mdrun, mdbench
-"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /GS- /c md\mdrun.cpp md\mdbench.cpp /Foobj\mdarm\ %APIDEF% %CEDEF%
+"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /GS- /c md\mdrun.cpp rfile.cpp md\mdbench.cpp /Foobj\mdarm\ %APIDEF% %CEDEF%
 if errorlevel 1 goto fail
 move /y obj\mdarm\mdbench.obj obj\mdbencharm.obj >nul
 if exist obj\mdarm\mdcore.lib del obj\mdarm\mdcore.lib
@@ -48,7 +48,7 @@ echo === x86 (desktop): PicoDrive's core
 "%VC%\bin\cl.exe" /nologo /O2 /MT /c %PCCORE% /Foobj\mdpc\ %MDDEF% %PCDEF%
 if errorlevel 1 goto fail
 echo === x86 (desktop): mdrun, mdbench
-"%VC%\bin\cl.exe" /nologo /O2 /MT /c md\mdrun.cpp md\mdbench.cpp /Foobj\mdpc\ %APIDEF% /DUNICODE /D_UNICODE %PCDEF%
+"%VC%\bin\cl.exe" /nologo /O2 /MT /c md\mdrun.cpp rfile.cpp md\mdbench.cpp /Foobj\mdpc\ %APIDEF% /DUNICODE /D_UNICODE %PCDEF%
 if errorlevel 1 goto fail
 move /y obj\mdpc\mdbench.obj obj\mdbenchpc.obj >nul
 if exist obj\mdpc\mdcore.lib del obj\mdpc\mdcore.lib

@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "nesrun.h"
+#include "rfile.h"
 #include "Nes_Emu.h"
 #include "abstract_file.h"
 
@@ -16,44 +18,11 @@ static unsigned char  s_battery[kBatteryMax];   // as last saved or loaded
 static long           s_batteryLen;
 static bool           s_drawn;        // a frame drawn since the ROM opened (no picture before)
 
-static unsigned char* ReadAll(const wchar_t* path, long cap, long* len)   // NULL: none, or bigger than cap
-{
-    HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return NULL;
-    DWORD size = GetFileSize(f, NULL), got = 0;
-    unsigned char* data = size && size <= (DWORD)cap ? new unsigned char[size] : NULL;
-    if (data && (!ReadFile(f, data, size, &got, NULL) || got != size)) {
-        delete[] data;
-        data = NULL;
-    }
-    CloseHandle(f);
-    *len = (long)size;
-    return data;
-}
-
-static bool WriteAll(const wchar_t* path, const void* data, long len)
-{
-    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    DWORD put = 0;
-    if (f == INVALID_HANDLE_VALUE)
-        return false;
-    bool ok = WriteFile(f, data, (DWORD)len, &put, NULL) && put == (DWORD)len;
-    CloseHandle(f);
-    return ok;
-}
-
-static void Path(wchar_t* out, const wchar_t* base, const wchar_t* ext)
-{
-    _snwprintf(out, MAX_PATH, L"%s%s", base, ext);
-    out[MAX_PATH - 1] = 0;
-}
-
 bool NesOpen(const wchar_t* path, char* err, int errCap)
 {
     NesClose();
     long len = 0;
-    unsigned char* rom = ReadAll(path, kNesMaxRom, &len);
+    unsigned char* rom = RFileRead(path, kNesMaxRom, &len);
     if (!rom) {
         _snprintf(err, errCap, len > kNesMaxRom ? "the file is over 4 MB" : "cannot read the file");
         return false;
@@ -64,7 +33,7 @@ bool NesOpen(const wchar_t* path, char* err, int errCap)
     s_emu->set_pixels(s_video, kVidW);
     Mem_File_Reader reader(rom, len);
     const char* e = s_emu->load_ines(reader);
-    delete[] rom;
+    free(rom);
     if (e) {
         _snprintf(err, errCap, "%s", e);
         NesClose();
@@ -135,8 +104,8 @@ bool NesSaveBattery(const wchar_t* base)
     if (w.size() == s_batteryLen && !memcmp(w.data(), s_battery, w.size()))
         return false;   // (unchanged)
     wchar_t p[MAX_PATH];
-    Path(p, base, L".sav");
-    if (!WriteAll(p, w.data(), w.size()))
+    RFilePath(p, base, L".sav");
+    if (!RFileWrite(p, w.data(), w.size()))
         return false;
     memcpy(s_battery, w.data(), w.size());
     s_batteryLen = w.size();
@@ -146,8 +115,8 @@ bool NesSaveBattery(const wchar_t* base)
 static unsigned char* ReadBeside(const wchar_t* base, const wchar_t* ext, long cap, long* len)
 {
     wchar_t p[MAX_PATH];
-    Path(p, base, ext);
-    return ReadAll(p, cap, len);
+    RFilePath(p, base, ext);
+    return RFileRead(p, cap, len);
 }
 
 void NesLoadBattery(const wchar_t* base)
@@ -161,15 +130,15 @@ void NesLoadBattery(const wchar_t* base)
         memcpy(s_battery, data, len);
         s_batteryLen = len;
     }
-    delete[] data;
+    free(data);
 }
 
 bool NesSaveState(const wchar_t* base)
 {
     Mem_Writer w;
     wchar_t p[MAX_PATH];
-    Path(p, base, L".st0");
-    return !s_emu->save_state(w) && WriteAll(p, w.data(), w.size());
+    RFilePath(p, base, L".st0");
+    return !s_emu->save_state(w) && RFileWrite(p, w.data(), w.size());
 }
 
 bool NesLoadState(const wchar_t* base)
@@ -180,13 +149,13 @@ bool NesLoadState(const wchar_t* base)
         return false;
     Mem_File_Reader r(data, len);
     bool ok = !s_emu->load_state(r);
-    delete[] data;
+    free(data);
     return ok;
 }
 
 bool NesHasState(const wchar_t* base)
 {
     wchar_t p[MAX_PATH];
-    Path(p, base, L".st0");
+    RFilePath(p, base, L".st0");
     return GetFileAttributes(p) != 0xFFFFFFFF;
 }
