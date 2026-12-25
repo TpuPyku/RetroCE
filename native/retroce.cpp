@@ -19,6 +19,8 @@
 #include "rpad.h"
 #include "sndout.h"
 #ifndef RETRO_MD
+#include "rlib.h"
+#include "rmedia.h"
 #include "vhap.h"
 #include "vlogdir.h"
 #include "vlogfile.h"
@@ -132,7 +134,7 @@ enum Screen { SC_PICK, SC_NOROM, SC_GAME };
 static HDC       s_mem;
 static HBITMAP   s_bmp;
 static DWORD*    s_px;               // the 800 x 480 picture, 0x00RRGGBB, top-down
-static HFONT     s_big, s_mid, s_small, s_btn;
+static HFONT     s_big, s_mid, s_small, s_btn, s_tiny;
 static Screen    s_scr;
 static bool      s_shown, s_aspect;
 static int       s_x0, s_pw;         // the game's picture on the screen
@@ -158,7 +160,7 @@ static bool     s_padOn[RPAD_PLAYERS];
 
 // the ROMs
 enum { kMaxRoms = 4096, kRomsStep = 256 };   // (the tester 2026-12-25: 256 cut a collection's list)
-struct Rom { wchar_t path[MAX_PATH]; wchar_t name[64]; bool sega; };
+struct Rom { wchar_t path[MAX_PATH]; wchar_t name[64]; int con; };   // con: LC_* (rlib.h)
 static Rom* s_roms;
 static int  s_romCap;                // the list's room: grown as they are found
 static int  s_nroms, s_sel, s_top, s_rom = -1;
@@ -192,7 +194,7 @@ static DWORD s_emuUs, s_drawUs, s_frames, s_since;
 // VestaHome
 #ifndef RETRO_MD
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3.2", Receive };
+static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.4", Receive };
 static LRESULT   s_reply;
 #endif
 
@@ -218,6 +220,7 @@ static void DriverKeys()
 #endif
 }
 
+#ifndef RETRO_MD
 // ---- the ROMs: <volume>\ROMs\ and its folders, the exe's ROMs\ (the PC: only it)
 
 static void AddRom(const wchar_t* dir, const wchar_t* file)
@@ -235,7 +238,7 @@ static void AddRom(const wchar_t* dir, const wchar_t* file)
         s_romCap += kRomsStep;
     }
     Rom& r = s_roms[s_nroms++];
-    r.sega = IsSegaRom(lower);
+    r.con = LibConsole(lower);
     _snwprintf(r.path, MAX_PATH, L"%s%s", dir, file);
     r.path[MAX_PATH - 1] = 0;
     wcsncpy(r.name, file, 63);
@@ -256,7 +259,8 @@ static void ScanDir(const wchar_t* dir, int depth)   // dir with its '\'
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
             AddRom(dir, fd.cFileName);
-        } else if (depth > 0 && fd.cFileName[0] != L'.' && _wcsicmp(fd.cFileName, L"saves")) {
+        } else if (depth > 0 && fd.cFileName[0] != L'.' && _wcsicmp(fd.cFileName, L"saves") &&
+                   _wcsicmp(fd.cFileName, L"media")) {
             _snwprintf(sub, MAX_PATH, L"%s%s\\", dir, fd.cFileName);
             ScanDir(sub, depth - 1);
         }
@@ -264,9 +268,11 @@ static void ScanDir(const wchar_t* dir, int depth)   // dir with its '\'
     FindClose(h);
 }
 
-static int RomOrder(const void* a, const void* b)
+static int RomOrder(const void* a, const void* b)   // by platform, then by name
 {
-    return _wcsicmp(((const Rom*)a)->name, ((const Rom*)b)->name);
+    const Rom* p = (const Rom*)a;
+    const Rom* q = (const Rom*)b;
+    return p->con != q->con ? p->con - q->con : _wcsicmp(p->name, q->name);
 }
 
 static void FindRoms()
@@ -287,6 +293,7 @@ static void FindRoms()
     qsort(s_roms, s_nroms, sizeof(Rom), RomOrder);
     Log("roms: %d", s_nroms);
 }
+#endif
 
 static void SavePath(const Rom& r)   // <the ROM's folder>saves\<name>, the folder made
 {
@@ -595,7 +602,7 @@ static int Input(bool* menu, int* game)
 
 // ---- the screens: the ROMs, none, the gate's pause, the menu
 
-enum { kRowY = 90, kRowH = 52, kRows = 6, kRowW = 520, kExitW = 110, kExitH = 70, kPageX = 690, kKeysBtnW = 130 };
+enum { kRowW = 520, kExitW = 110, kExitH = 70, kKeysBtnW = 130 };
 
 static void Notice(const wchar_t* title, const wchar_t* text)   // a screen of a title and a line, «Выход»
 {
@@ -614,34 +621,6 @@ static void PadHint(int y)
     Text(n > 1 ? t : n ? L"Геймпад подключён. Его кнопки — «Выбор» на геймпаде или «Кнопки» вверху" : L"Геймпад не найден: вставьте его в USB (уже вставлен — выньте и вставьте снова)",
          20, y, kW - 40, 30, s_small, n ? RGB(140, 255, 160) : RGB(180, 180, 180),
          DT_CENTER | DT_TOP | DT_SINGLELINE);
-}
-
-static void DrawPick()
-{
-    Fill(0, 0, kW, kH, 0x101010);
-    Button(0, 0, kExitW, kExitH, L"Выход", 0x303030, s_btn);
-    Button(kW - kKeysBtnW, 0, kKeysBtnW, kExitH, L"Кнопки", 0x303030, s_btn);
-    Text(L"Во что играем?", 0, 12, kW, 60, s_big, RGB(255, 210, 80), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    s_top = ListTop(s_sel, s_nroms, kRows, s_top);
-    for (int i = 0; i < kRows && s_top + i < s_nroms; i++) {
-        int at = s_top + i;
-        Button((kW - kRowW) / 2, kRowY + i * kRowH, kRowW, kRowH, s_roms[at].name, at == s_sel ? 0x2A5A90 : 0x303030,
-               s_mid);
-    }
-    if (s_nroms > kRows) {
-        ArrowButton(kPageX, kRowY, kW - kPageX, kRowH * 3, 0, -1, 0x303030);
-        ArrowButton(kPageX, kRowY + kRowH * 3, kW - kPageX, kRowH * 3, 0, 1, 0x303030);
-    }
-    PadHint(kH - 40);
-}
-
-static void DrawNoRom()
-{
-    Notice(L"Нет игр", L"Положите свои игры в папку ROMs на карте памяти, USB-диске или во встроенной памяти "
-           L"(\\SDMemory\\ROMs, \\USBDevice\\ROMs, \\SDMMC\\ROMs): Денди (*.nes) — в ROMs\\NES, Sega (*.md, *.bin, "
-           L"*.gen, *.smd, *.sms, *.gg) — в ROMs\\SEGA. Потом откройте снова");
-    Button(kW - kKeysBtnW, 0, kKeysBtnW, kExitH, L"Кнопки", 0x303030, s_btn);
-    PadHint(kH - 40);
 }
 
 static void DrawPause()
@@ -746,6 +725,8 @@ static void ChildLeftEnd()
     Log("child: one left from before %s", !ok ? "does not end" : pid ? "ended by force" : "closed");
 }
 
+static void LibraryLeft();
+
 static void StartChild(int i)   // a Sega game: RetroMD.exe beside us runs it
 {
     ChildLeftEnd();
@@ -784,7 +765,8 @@ static void StartRom(int i)
 {
     char err[120];
 #ifndef RETRO_MD
-    if (s_roms[i].sega) {
+    LibraryLeft();
+    if (s_roms[i].con != LC_NES) {
         StartChild(i);
         return;
     }
@@ -1102,19 +1084,9 @@ static void MenuStep(int nes, bool menuKey, int dtMs)
         MenuDo(m == LIST_BACK ? MI_CONTINUE : s_menuSel);
 }
 
-static int PickCon()   // the console of the game under the cursor
-{
-    return s_nroms && s_roms[s_sel].sega ? CON_MD : CON_NES;
-}
-
-static void PickStep(int nes, bool menuKey, int dtMs)
-{
-    bool keys = (nes & ~s_list.last & NES_SELECT) != 0;   // «Выбор»: the screen «Кнопки»
-    if (ListInput(&s_sel, s_nroms, nes, menuKey, dtMs) == LIST_CHOOSE && s_nroms)
-        StartRom(s_sel);
-    else if (keys)
-        KeysOpen(PickCon());
-}
+#ifndef RETRO_MD
+#include "r_library.inc"
+#endif
 
 // ---- the frame
 
@@ -1297,16 +1269,22 @@ static void Frame()
     bool menuKey;
     int game[RPAD_PLAYERS];
     int nes = Input(&menuKey, game);
+#ifndef RETRO_MD
     if (s_keys)
         KeysStep(nes, menuKey, dtMs);
     else
         PickStep(nes, menuKey, dtMs);   // (no games: only «Выбор» - the screen «Кнопки»)
+    if (s_keys || s_scr != SC_PICK || s_child)
+        LibraryLeft();
     if (s_keys)
         DrawKeys();
-    else if (s_scr == SC_PICK)
-        DrawPick();
     else if (s_scr == SC_NOROM)
         DrawNoRom();
+    else if (s_scr != SC_PICK || s_child || !DrawPick()) {
+        Sleep(kIdleMs);
+        return;
+    }
+#endif
     Blit();
     Sleep(kIdleMs);
 }
@@ -1358,6 +1336,7 @@ static void Show(bool on)
 #endif
     }
 #ifndef RETRO_MD
+    LibraryLeft();   // (hidden: nothing fetched; shown: drawn anew)
     ChildShow(on);
 #endif
 }
@@ -1436,31 +1415,6 @@ static bool ExitTap(int x, int y)
     return x < kExitW && y < kExitH;
 }
 
-static void PickTap(int x, int y)
-{
-    if (ExitTap(x, y)) {
-        s_exitCode = kExitQuit;
-        Quit();
-        return;
-    }
-    if (x >= kW - kKeysBtnW && y < kExitH) {
-        KeysOpen(PickCon());
-        return;
-    }
-    if (s_scr != SC_PICK)
-        return;
-    if (x >= kPageX && s_nroms > kRows) {   // a page up / down
-        int step = y < kRowY + kRowH * 3 ? -kRows : kRows;
-        s_sel = s_sel + step < 0 ? 0 : s_sel + step >= s_nroms ? s_nroms - 1 : s_sel + step;
-        return;
-    }
-    int i = (y - kRowY) / kRowH;
-    if (y >= kRowY && i < kRows && x >= (kW - kRowW) / 2 && x < (kW + kRowW) / 2 && s_top + i < s_nroms) {
-        s_sel = s_top + i;
-        StartRom(s_sel);
-    }
-}
-
 static void PauseTap(int x, int y)
 {
     if (ExitTap(x, y)) {
@@ -1491,8 +1445,10 @@ static void TouchDown(int x, int y)
 #endif
     if (s_keys && (s_scr != SC_GAME || s_running))
         KeysTap(x, y);
+#ifndef RETRO_MD
     else if (s_scr != SC_GAME)
         PickTap(x, y);
+#endif
     else if (!s_running)
         PauseTap(x, y);
     else if (s_menu)
@@ -1614,6 +1570,7 @@ static bool Surface()   // the 32-bit picture drawn into
     s_mid = Font(24, true);
     s_small = Font(18, false);
     s_btn = Font(18, true);
+    s_tiny = Font(14, false);
     return true;
 }
 
@@ -1671,9 +1628,12 @@ static bool ChildRom(const wchar_t* cmd)   // RetroMD.exe: /child <RetroCE.exe's
 }
 #endif
 
+#ifndef RETRO_MD
 static void ChooseRom(const wchar_t* cmd)   // the list; the PC's /rom name: that one at once
 {
     FindRoms();
+    LibraryRuns();
+    MediaStart(IniInt("online", 1) != 0, Log);
     s_scr = s_nroms ? SC_PICK : SC_NOROM;
     const wchar_t* p = wcsstr(cmd, L"/rom ");
     wchar_t name[64];
@@ -1683,6 +1643,7 @@ static void ChooseRom(const wchar_t* cmd)   // the list; the PC's /rom name: tha
         if (!_wcsicmp(s_roms[i].name, name))
             StartRom(i);
 }
+#endif
 
 static void Loop()
 {

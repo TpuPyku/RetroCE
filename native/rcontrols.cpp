@@ -163,7 +163,7 @@ bool GateStep(GateState* s, int dtMs)
 
 static ListMove Repeat(ListKeys* k, int dir, int dtMs)   // a held d-pad: the press, then repeats
 {
-    ListMove m = dir & NES_UP ? LIST_UP : LIST_DOWN;
+    ListMove m = dir & NES_UP ? LIST_UP : dir & NES_DOWN ? LIST_DOWN : dir & NES_LEFT ? LIST_LEFT : LIST_RIGHT;
     if (!(k->last & dir)) {
         k->heldMs = 0;
         return m;
@@ -187,6 +187,8 @@ ListMove ListStep(ListKeys* k, int nes, bool menuKey, int dtMs)
         m = LIST_BACK;
     else if (nes & (NES_UP | NES_DOWN))
         m = Repeat(k, nes & (NES_UP | NES_DOWN), dtMs);
+    else if (nes & (NES_LEFT | NES_RIGHT))
+        m = Repeat(k, nes & (NES_LEFT | NES_RIGHT), dtMs);
     k->last = nes | (menuKey ? 0x100 : 0);
     return m;
 }

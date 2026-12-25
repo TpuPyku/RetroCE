@@ -21,12 +21,16 @@ set NES=nes\abstract_file.cpp nes\apu_state.cpp nes\Blip_Buffer.cpp nes\Effects_
  nes\emu2413.cpp nes\emu2413_state.cpp nes\Nes_Namco_Apu.cpp nes\Nes_Oscs.cpp nes\Nes_Ppu.cpp nes\Nes_Ppu_Impl.cpp ^
  nes\Nes_Ppu_Rendering.cpp nes\Nes_State.cpp nes\nes_util.cpp nes\Nes_Vrc6_Apu.cpp nes\Data_Reader.cpp
 set NDEF=/W1 /TP /GR- /Icompat /Ines
-set PSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_nes.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" ^
+set PSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_nes.cpp rlib.cpp rmedia.cpp "%CORE%\vhttp.cpp" "%CORE%\vjson.cpp" "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" ^
  "%CORE%\vlogfile.cpp" "%CORE%\vpadcfg.cpp"
 rem RetroMD.exe (the Sega consoles): the same window without VestaCore (MIT, ours) + PicoDrive (md\build_md.bat's lib)
 set MSRC=retroce.cpp rcontrols.cpp rbind.cpp sndout.cpp rpad.cpp rcore_md.cpp
+rem the librarys covers and descriptions: HTTPS by VestaCore vhttp over BearSSL (build_bearssl.bat when missing)
+set PINC=/I"%CORE%" /I"..\third_party\bearssl-0.6\inc" /I"..\third_party\compat"
 set DSRC=pad\vestapad.cpp "%CORE%\vpadhid.cpp" "%CORE%\vpad.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp"
 for %%d in (obj\arm obj\armdll obj\pc obj\mdexe obj\mdexepc) do if not exist %%d mkdir %%d
+if not exist obj\bearssl_arm.lib call .\build_bearssl.bat || goto fail
+if not exist obj\bearssl_pc.lib call .\build_bearssl.bat || goto fail
 rem PicoDrive's lib: made when missing (famec.c takes ~10 min an architecture), else only its small parts unless "quick"
 set MDQ=quick
 if not exist obj\mdarm\famec.obj set MDQ=
@@ -45,10 +49,10 @@ echo === ARM (Windows CE): the NES core
 "%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /GS- /c %ARMNES% /Foobj\arm\ %NDEF% /Icompat\ce /FIce_compat.h %CEDEF%
 if errorlevel 1 goto fail
 echo === ARM (Windows CE): the window
-"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /W3 /GS- /TP /c %PSRC% /Foobj\arm\ /I"%CORE%" %CEDEF%
+"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /W3 /GS- /TP /c %PSRC% /Foobj\arm\ %PINC% %CEDEF%
 if errorlevel 1 goto fail
 "%VC%\ce\bin\x86_arm\link.exe" /nologo /SUBSYSTEM:WINDOWSCE,4.20 /MACHINE:ARM /OUT:"%OUT%\RetroCE.exe" ^
-  obj\arm\*.obj /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib ^
+  obj\arm\*.obj obj\bearssl_arm.lib /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib ws2.lib ^
   /NODEFAULTLIB:oldnames.lib /NODEFAULTLIB:advapi32.lib
 if errorlevel 1 goto fail
 echo === ARM (Windows CE): RetroMD.exe
@@ -71,10 +75,10 @@ echo === x86 (desktop): the NES core
 "%VC%\bin\cl.exe" /nologo /O2 /MT /c %PCNES% /Foobj\pc\ %NDEF% /DUNICODE /D_UNICODE %PCDEF%
 if errorlevel 1 goto fail
 echo === x86 (desktop): the window
-"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %PSRC% "%CORE%\vpadpc.cpp" "%CORE%\vpadhid.cpp" "%CORE%\vpad.cpp" /Foobj\pc\ /I"%CORE%" /DUNICODE /D_UNICODE %PCDEF%
+"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %PSRC% "%CORE%\vpadpc.cpp" "%CORE%\vpadhid.cpp" "%CORE%\vpad.cpp" /Foobj\pc\ %PINC% /I"..\third_party\compat\pc" /DUNICODE /D_UNICODE %PCDEF%
 if errorlevel 1 goto fail
-"%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"%OUT%\RetroCEPC.exe" obj\pc\*.obj ^
-  /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib winmm.lib setupapi.lib
+"%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"%OUT%\RetroCEPC.exe" obj\pc\*.obj obj\bearssl_pc.lib ^
+  /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib winmm.lib setupapi.lib ws2_32.lib
 if errorlevel 1 goto fail
 
 echo === x86 (desktop): RetroMDPC.exe

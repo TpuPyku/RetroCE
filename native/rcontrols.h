@@ -58,7 +58,7 @@ bool GateStep(GateState* s, int dtMs);   // true - the game runs this step
 
 // ---- a list's cursor: the pad's d-pad steps it (a press, then repeats while held), A / Start choose, B / the menu
 // key go back. Edges of the NES bits (now against the last frame's).
-enum ListMove { LIST_NONE, LIST_UP, LIST_DOWN, LIST_CHOOSE, LIST_BACK };
+enum ListMove { LIST_NONE, LIST_UP, LIST_DOWN, LIST_CHOOSE, LIST_BACK, LIST_LEFT, LIST_RIGHT };
 enum { kRepeatFirstMs = 400, kRepeatMs = 120 };
 struct ListKeys { int last; int heldMs; };
 ListMove ListStep(ListKeys* k, int nes, bool menuKey, int dtMs);

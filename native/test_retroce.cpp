@@ -1,4 +1,4 @@
-// test_retroce.cpp - RetroCE's pure parts: the controls (rcontrols.h), the buttons set on screen (rbind.h), the
+﻿// test_retroce.cpp - RetroCE's pure parts: the controls (rcontrols.h), the buttons set on screen (rbind.h), the
 // pads' slots (rpad.h) fed with the PXN-9613's reports decoded by VestaCore vpadhid through a made-up HID parser of
 // its layout (PROJECT.md «Геймпад на ГУ»), recorded on the PC (test/pxn9613.txt). test_retroce.bat (from native\).
 #include <stddef.h>
@@ -9,6 +9,7 @@
 #include "rcontrols.h"
 #include "vpadhid.h"
 #include "rbind.h"
+#include "rlib.h"
 
 // ---- the gamepad's map
 
@@ -498,8 +499,84 @@ static void TestBindWait()
     CHECK(BindWaitStep(&w, 0, 1) == BIND_TIMEOUT);
 }
 
+// ---- the library (rlib.h)
+
+static bool TitleIs(const wchar_t* name, const wchar_t* want)
+{
+    wchar_t t[80];
+    LibTitle(name, t, 80);
+    return !wcscmp(t, want);
+}
+
+static void TestLibNames()
+{
+    CHECK(LibConsole("contra (usa).nes") == LC_NES && LibConsole("a.sms") == LC_SMS && LibConsole("a.gg") == LC_GG);
+    CHECK(LibConsole("a.bin") == LC_MD && LibConsole("a.md") == LC_MD);
+    CHECK(TitleIs(L"Castlevania (USA)", L"Castlevania"));
+    CHECK(TitleIs(L"Contra (U) [!]", L"Contra") && TitleIs(L"thwaite", L"thwaite"));
+    CHECK(TitleIs(L"Addams Family, The (USA)", L"The Addams Family"));
+    CHECK(TitleIs(L"Flintstones, The - The Surprise at Dinosaur Peak! (USA)", L"The Flintstones - The Surprise at Dinosaur Peak!"));
+    CHECK(TitleIs(L"Boy and His Blob, A (USA)", L"A Boy and His Blob"));
+    CHECK(TitleIs(L"Hello, Animals", L"Hello, Animals"));                   // (", An" inside a word)
+    CHECK(TitleIs(L"(1990) Game", L"(1990) Game"));                         // nothing before the bracket: whole
+}
+
+static void TestLibGrid()
+{
+    int tab;
+    CHECK(LibMove(0, 5, LIST_DOWN, &tab) == 2 && !tab && LibMove(2, 5, LIST_UP, &tab) == 0);
+    CHECK(LibMove(3, 5, LIST_DOWN, &tab) == 4 && LibMove(4, 5, LIST_DOWN, &tab) == 4);   // the last, short row
+    CHECK(LibMove(0, 5, LIST_UP, &tab) == 0 && LibMove(1, 5, LIST_UP, &tab) == 1);
+    CHECK(LibMove(0, 5, LIST_RIGHT, &tab) == 1 && !tab && LibMove(1, 5, LIST_LEFT, &tab) == 0 && !tab);
+    CHECK(LibMove(1, 5, LIST_RIGHT, &tab) == 1 && tab == 1);
+    CHECK(LibMove(4, 5, LIST_RIGHT, &tab) == 4 && tab == 1);                // no game beside it
+    CHECK(LibMove(2, 5, LIST_LEFT, &tab) == 2 && tab == -1);
+    CHECK(LibTop(0, 20, 3) == 0 && LibTop(6, 20, 0) == 1 && LibTop(19, 20, 0) == 7 && LibTop(3, 6, 1) == 0);
+    ListKeys k = { 0, 0 };
+    CHECK(ListStep(&k, NES_RIGHT, false, 16) == LIST_RIGHT && ListStep(&k, NES_RIGHT, false, 16) == LIST_NONE);
+    CHECK(ListStep(&k, 0, false, 16) == LIST_NONE && ListStep(&k, NES_LEFT, false, 16) == LIST_LEFT);
+}
+
+static void TestLibCover()
+{
+    char p[1200];
+    CHECK(LibCoverPath(LC_NES, "Nuts & Milk (Japan)", "Nuts & Milk", 0, false, p, sizeof(p)));
+    CHECK(!strcmp(p, "/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/"
+                     "Nuts%20_%20Milk%20%28Japan%29.png"));
+    CHECK(LibCoverPath(LC_GG, "Sonic", "Sonic", 1, true, p, sizeof(p)));
+    CHECK(!strcmp(p, "/gh/libretro-thumbnails/Sega_-_Game_Gear@master/Named_Boxarts/Sonic%20%28USA%29.png"));
+    CHECK(!LibCoverPath(LC_NES, "Contra (USA)", "Contra", 1, false, p, sizeof(p)));   // asked by its own name
+    CHECK(!LibCoverPath(LC_NES, "a", "a", kLibNames, false, p, sizeof(p)) && !LibCoverPath(LC_NES, "a", "a", 0, false, p, 20));
+}
+
+static void TestLibWiki()
+{
+    char p[2000];
+    LibWikiPath("Double Dragon II - The Revenge", false, p, sizeof(p));
+    CHECK(strstr(p, "gsrsearch=Double%20Dragon%20II%20The%20Revenge%20%D0%B8%D0%B3%D1%80%D0%B0&") != NULL);
+    wchar_t t[300];
+    // the search's order is "index", not the array's; a genre's article and a series yield to the game's own
+    static const char* const kJson = "{\"query\":{\"pages\":["
+        "{\"title\":\"Metroidvania\",\"index\":1,\"extract\":\"Metroidvania (Metroid + Castlevania) is a video game genre\"},"
+        "{\"title\":\"Castlevania\",\"index\":2,\"extract\":\"Castlevania is a series of video game titles\"},"
+        "{\"title\":\"Castlevania (game)\",\"index\":3,\"extract\":\"Castlevania\\nis a 1986  game by Konami\"},"
+        "{\"title\":\"Castlevania (2010 game)\",\"index\":4,\"extract\":\"Castlevania is a 2010 game\"},"
+        "{\"title\":\"Castlevania\",\"index\":0,\"extract\":\"Castlevania is a village\"}]}}";
+    CHECK(LibWikiPick(kJson, L"Castlevania", true, t, 300) && !wcscmp(t, L"Castlevania is a 1986 game by Konami"));
+    CHECK(!LibWikiPick(kJson, L"Contra", true, t, 300) && !LibWikiPick("{\"batchcomplete\":true}", L"Contra", true, t, 300));
+    CHECK(LibWikiPick("{\"query\":{\"pages\":[{\"title\":\"Contra\",\"index\":1,\"extract\":\"Contra \\u2014 "
+                      "\\u0438\\u0433\\u0440\\u0430\"}]}}", L"Contra", false, t, 300) && t[7] == 0x2014);
+    CHECK(LibWikiPick("{\"query\":{\"pages\":[{\"title\":\"Contra\",\"index\":1,\"extract\":\"Contra (jp. "
+                      "\\u9B42 (\\u6597) x), a game (1987) (\\u9B42) is\"}]}}", L"Contra", true, t, 300));
+    CHECK(!wcscmp(t, L"Contra, a game (1987) is"));
+}
+
 int main()
 {
+    TestLibNames();
+    TestLibGrid();
+    TestLibCover();
+    TestLibWiki();
     TestPadMap();
     TestMdPad();
     TestPlayers();

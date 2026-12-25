@@ -9,10 +9,17 @@ the card.
 
 - Your own games go into a `ROMs` folder on the memory card, USB disk or built-in memory (`\SDMemory\ROMs`,
   `\USBDevice\ROMs`, `\SDMMC\ROMs`): NES (`*.nes`) into `ROMs\NES`, Sega (`*.md`, `*.bin`, `*.gen`, `*.smd`, `*.sms`,
-  `*.gg`) into `ROMs\SEGA` (any one level of subfolders works); one list for all consoles. `tools/get_roms.py` fetches free homebrew games for testing (NES: 240p Test Suite, Thwaite,
+  `*.gg`) into `ROMs\SEGA` (any one level of subfolders works). `tools/get_roms.py` fetches free homebrew games for testing (NES: 240p Test Suite, Thwaite,
   Nova the Squirrel; Mega Drive: 240p Test Suite, Minesweeper-MD, paper-io; Master System: Dragon Blaster) into
   `RetroCE/ROMs/NES`, `RetroCE/ROMs/SEGA` with a `README.txt` (authors, licences, sources); the installer puts them on
   the memory card so people see where ROMs go.
+- The games are shown as a library: a tab for each console, six games on the screen in two columns, page arrows at the
+  right. With internet each game gets its box art and a short description: box art from
+  [libretro-thumbnails](https://github.com/libretro-thumbnails) (GitHub, or its jsDelivr mirror; found by the file's
+  No-Intro name, such as `Castlevania (USA).nes`), text from Wikipedia (Russian, or English when there is no Russian
+  article; CC BY-SA). For that the games' names are sent to those sites; `online=0` in `RetroCE.ini` turns it off.
+  What was found is kept in a `media` folder beside the games and shown without internet too; your own BMP named
+  after the game (any size) works as well (`media\<game>.bmp`), and so does your own text (`media\<game>.txt`, UTF-8).
 - Gamepad buttons can be changed on screen («Кнопки»: from the game list, or «Кнопки геймпада» in the pause menu):
   tap a console button, press the pad button. For all games (`RetroCE.ini`) or, from a game, for that game only
   (`saves\<game>.pad` beside its saves).
@@ -36,7 +43,8 @@ RetroCE is three licences in two executables, kept apart on purpose:
   **MIT** (`LICENSE-MIT`), so it can be linked with either core.
 - **RetroCE.exe** (NES) = our code + [QuickNES](https://github.com/libretro/QuickNES_Core) (libretro, commit
   `26bb785`; the files we use are LGPL-2.1-or-later, emu2413 MIT) + [VestaCore](https://github.com/TpuPyku/VestaCore)
-  (GPL-3): the whole program is under the **GPL-3** (`LICENSE`). VestaPad.dll is our code + VestaCore `vpad`, GPL-3 as
+  (GPL-3) + BearSSL (MIT, `third_party/bearssl-0.6`) + stb_image (public domain): the whole program is under the
+  **GPL-3** (`LICENSE`). VestaPad.dll is our code + VestaCore `vpad`, GPL-3 as
   well.
 - **RetroMD.exe** (Sega) = the same window built without VestaCore + [PicoDrive](https://github.com/irixxxx/picodrive)
   (commit `be3bce4`, C cores FAME/C and CZ80, emu2413). PicoDrive's licence (`native/md/COPYING`) is MAME-style
