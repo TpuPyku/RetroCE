@@ -157,9 +157,10 @@ static RPadShm  s_pads[RPAD_PLAYERS]; // pad 1, pad 2 (the driver's slots in att
 static bool     s_padOn[RPAD_PLAYERS];
 
 // the ROMs
-enum { kMaxRoms = 256 };
+enum { kMaxRoms = 4096, kRomsStep = 256 };   // (the tester 2026-12-25: 256 cut a collection's list)
 struct Rom { wchar_t path[MAX_PATH]; wchar_t name[64]; bool sega; };
 static Rom* s_roms;
+static int  s_romCap;                // the list's room: grown as they are found
 static int  s_nroms, s_sel, s_top, s_rom = -1;
 static wchar_t s_save[MAX_PATH];     // the game's saves: <ROM's folder>saves\<name> (+ .sav / .st0)
 
@@ -191,7 +192,7 @@ static DWORD s_emuUs, s_drawUs, s_frames, s_since;
 // VestaHome
 #ifndef RETRO_MD
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3", Receive };
+static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3.1", Receive };
 static LRESULT   s_reply;
 #endif
 
@@ -226,6 +227,13 @@ static void AddRom(const wchar_t* dir, const wchar_t* file)
     _strlwr(lower);
     if (!IsRomName(lower) || s_nroms >= kMaxRoms)
         return;
+    if (s_nroms == s_romCap) {
+        Rom* more = (Rom*)realloc(s_roms, sizeof(Rom) * (s_romCap + kRomsStep));
+        if (!more)
+            return;
+        s_roms = more;
+        s_romCap += kRomsStep;
+    }
     Rom& r = s_roms[s_nroms++];
     r.sega = IsSegaRom(lower);
     _snwprintf(r.path, MAX_PATH, L"%s%s", dir, file);
@@ -265,11 +273,7 @@ static void FindRoms()
 {
     static const wchar_t* const kVolumes[] = { L"\\SDMemory", L"\\USBDevice", L"\\SDMMC", L"\\StorageFlash" };
     wchar_t dir[MAX_PATH];
-    if (!s_roms)
-        s_roms = (Rom*)malloc(sizeof(Rom) * kMaxRoms);
     s_nroms = 0;
-    if (!s_roms)
-        return;
 #ifdef UNDER_CE
     for (int i = 0; i < 4; i++) {
         _snwprintf(dir, MAX_PATH, L"%s\\ROMs\\", kVolumes[i]);
@@ -607,7 +611,7 @@ static void PadHint(int y)
     wchar_t t[80];
     _snwprintf(t, 80, L"Геймпадов: %d (второй — игрок 2). Их кнопки — «Выбор» или «Кнопки» вверху", n);
     t[79] = 0;
-    Text(n > 1 ? t : n ? L"Геймпад подключён. Его кнопки — «Выбор» на геймпаде или «Кнопки» вверху" : L"Геймпад не найден: вставьте его в USB ГУ (уже вставлен — выньте и "
+    Text(n > 1 ? t : n ? L"Геймпад подключён. Его кнопки — «Выбор» на геймпаде или «Кнопки» вверху" : L"Геймпад не найден: вставьте в USB ГУ при открытых играх (уже вставлен — выньте и "
          L"вставьте снова)", 20, y, kW - 40, 30, s_small, n ? RGB(140, 255, 160) : RGB(180, 180, 180),
          DT_CENTER | DT_TOP | DT_SINGLELINE);
 }
@@ -705,8 +709,46 @@ static void SaveBattery()
 }
 
 #ifndef RETRO_MD
+static bool ChildEnds(HWND c, int ms)   // its window gone (its last log lines come as sent messages: taken meanwhile)
+{
+    DWORD t0 = GetTickCount();
+    while (IsWindow(c) && GetTickCount() - t0 < (DWORD)ms) {
+        MSG m;
+        while (PeekMessage(&m, NULL, 0, 0, PM_REMOVE))
+            DispatchMessage(&m);
+        Sleep(20);
+    }
+    return !IsWindow(c);
+}
+
+// A RetroMD.exe left from before (lost behind us, hung): a new one would find it and end at once - no game opened till
+// the reboot (the tester 2026-12-25). Asked to end, then ended.
+static void ChildLeftEnd()
+{
+    HWND c = FindWindow(L"RetroMD_Wnd", NULL);
+    if (!c)
+        return;
+    PostMessage(c, WM_CLOSE, 0, 0);
+    bool ok = ChildEnds(c, 3000);
+    DWORD pid = 0;
+    if (!ok && GetWindowThreadProcessId(c, &pid) && pid) {
+#ifdef UNDER_CE
+        HANDLE p = OpenProcess(0, FALSE, pid);
+#else
+        HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+#endif
+        if (p) {
+            TerminateProcess(p, 1);
+            CloseHandle(p);
+        }
+        ok = ChildEnds(c, 1000);
+    }
+    Log("child: one left from before %s", !ok ? "does not end" : pid ? "ended by force" : "closed");
+}
+
 static void StartChild(int i)   // a Sega game: RetroMD.exe beside us runs it
 {
+    ChildLeftEnd();
     wchar_t exe[MAX_PATH], args[MAX_PATH + 80];
     PROCESS_INFORMATION pi;
 #ifdef UNDER_CE
@@ -1323,18 +1365,7 @@ static void Shutdown()
     PcPadStop();
 #endif
 #ifndef RETRO_MD
-    if (s_child) {   // VestaHome ends us: the child's game saved and ended too
-        HWND c = FindWindow(L"RetroMD_Wnd", NULL);
-        if (c)
-            PostMessage(c, WM_CLOSE, 0, 0);
-        DWORD t0 = GetTickCount();   // (its last log lines come as sent messages: taken while waiting)
-        while (GetTickCount() - t0 < 3000 &&
-               MsgWaitForMultipleObjects(1, &s_child, FALSE, 100, QS_ALLINPUT) != WAIT_OBJECT_0) {
-            MSG m;
-            while (PeekMessage(&m, NULL, 0, 0, PM_REMOVE))
-                DispatchMessage(&m);
-        }
-    }
+    ChildLeftEnd();   // VestaHome ends us: the child's game saved and ended too
     if (s_addon.vh && IsWindow(s_addon.vh))
         Send(L"back");
 #endif
@@ -1444,6 +1475,10 @@ static void MenuTap(int x, int y)
 
 static void TouchDown(int x, int y)
 {
+#ifndef RETRO_MD
+    if (s_child)   // a Sega game opens or runs: a second quick tap would start another and lose the first
+        return;
+#endif
     if (s_keys && (s_scr != SC_GAME || s_running))
         KeysTap(x, y);
     else if (s_scr != SC_GAME)
@@ -1643,6 +1678,12 @@ static void Loop()
 {
     MSG m;
     for (;;) {
+#ifdef RETRO_MD
+        if (s_parent && !IsWindow(s_parent)) {   // RetroCE.exe gone without a word: not left alone behind VestaHome
+            Quit();
+            return;
+        }
+#endif
         if (s_shown && !IsWindowVisible(s_wnd)) {   // hidden by VestaHome itself (MUTE twice): no screen.close then
             Log("hidden");
             Show(false);

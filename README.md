@@ -19,7 +19,8 @@ the card.
 - Gamepads: VestaPad.dll is a HID class driver for the unit's USB stack, any HID gamepad or joystick, up to four at a
   time (two are used; tested layout: PXN-9613, six-button Sega layout from its face and shoulder buttons). RetroCE
   registers it at every start (the unit forgets its registry at boot), so a pad plugged in before RetroCE started has
-  to be plugged in again. How it works: `docs/vestapad.md` (Russian).
+  to be plugged in again. A pad with a mode switch must be in its DirectInput («D») mode: in XInput («X») it is not a
+  HID device and the driver is never asked. How it works: `docs/vestapad.md` (Russian).
 - Build: `native\build.bat` (Visual Studio 2005) → `RetroCE\RetroCE.exe`, `RetroCE\RetroMD.exe`,
   `RetroCE\VestaPad.dll` (CE) and `RetroCEPC.exe`, `RetroMDPC.exe` (PC, read real gamepads through Windows HID);
   the Sega core alone: `native\md\build_md.bat`; tests: `native\test_retroce.bat`, `native\quality.bat`.
