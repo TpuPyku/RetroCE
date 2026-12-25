@@ -192,7 +192,7 @@ static DWORD s_emuUs, s_drawUs, s_frames, s_since;
 // VestaHome
 #ifndef RETRO_MD
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3.1", Receive };
+static VhapAddon s_addon = { NULL, NULL, L"id=RetroCE\tname=Ретро-игры\tver=0.3.2", Receive };
 static LRESULT   s_reply;
 #endif
 
@@ -1245,9 +1245,19 @@ static void GameFrame(int dtMs)
 }
 
 #ifndef RETRO_MD
+// Our window came in front of the running game (HU 2026-12-25: the second tap of a quick double one, 1 s after the
+// game's window): the list takes no taps then and the game stands behind it - it looked hung. The game in front again.
+static void ChildFront()
+{
+    HWND c = FindWindow(L"RetroMD_Wnd", NULL);
+    if (c && IsWindowVisible(c) && GetForegroundWindow() == s_wnd && SetForegroundWindow(c))
+        Log("child: in front again");
+}
+
 static void ChildFrame()   // RetroMD.exe runs a Sega game: its end awaited (back to the list, or the end of both)
 {
     if (WaitForSingleObject(s_child, 0) != WAIT_OBJECT_0) {
+        ChildFront();
         Sleep(kIdleMs * 2);
         return;
     }
