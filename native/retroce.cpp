@@ -1216,14 +1216,24 @@ static void GameFrame(int dtMs)
     Play(dtMs, game);
 }
 
+static void Front(HWND w)   // above the list too: VestaHome shows an add-on's window as a topmost one, and a plain
+{                           // window stays under it even as the foreground one (HU 2026-12-25)
+#ifdef UNDER_CE
+    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+#endif
+    SetForegroundWindow(w);
+}
+
 #ifndef RETRO_MD
 // Our window came in front of the running game (HU 2026-12-25: the second tap of a quick double one, 1 s after the
 // game's window): the list takes no taps then and the game stands behind it - it looked hung. The game in front again.
 static void ChildFront()
 {
     HWND c = FindWindow(L"RetroMD_Wnd", NULL);
-    if (c && IsWindowVisible(c) && GetForegroundWindow() == s_wnd && SetForegroundWindow(c))
+    if (c && IsWindowVisible(c) && GetForegroundWindow() == s_wnd) {
+        Front(c);
         Log("child: in front again");
+    }
 }
 
 static void ChildFrame()   // RetroMD.exe runs a Sega game: its end awaited (back to the list, or the end of both)
@@ -1307,7 +1317,7 @@ static void ChildShow(bool on)   // VestaHome shows or hides us: the same to Ret
         return;
     PostMessage(c, kMsgShow, on ? 1 : 0, 0);
     if (on)
-        SetForegroundWindow(c);
+        Front(c);
 }
 #endif
 
@@ -1326,8 +1336,13 @@ static void Show(bool on)
 #endif
     ShowWindow(s_wnd, on ? how : SW_HIDE);
     if (on) {
+#ifdef RETRO_MD
         if (front)
-            SetForegroundWindow(s_wnd);
+            Front(s_wnd);
+#else
+        if (front)
+            SetForegroundWindow(s_wnd);   // (topmost: by VestaHome)
+#endif
         s_last = 0;
         s_barsDirty = true;
         GateInit(&s_gate);   // (asked again)

@@ -131,7 +131,7 @@ github.com/daizu-coder: порты на SHARP Brain PW-G5300 (тоже CE 6 на
   кнопки двух игроков (`PicoIn.pad[0..1]`, шестикнопочный режим), батарейное `.srm` (только при изменении) и снимок
   `.st0` в `saves\` рядом с ROM. FM в SMS (YM2413) выключен.
 - **Как связаны exe**: RetroCE.exe показывает список и вопрос, для ROM Sega запускает `RetroMD.exe /child <окно>
-  /path <ROM>` (на ПК — `RetroMDPC.exe`, + `/yes /bg /aspect`) и прячет своё окно. RetroMD.exe → RetroCE.exe:
+  /path <ROM>` (на ПК — `RetroMDPC.exe`, + `/yes /bg /aspect`) и остаётся под ним. Окно игры — тоже «поверх всех» (`Front`: HWND_TOPMOST): VestaHome показывает окно дополнения так, и обычное окно остаётся под списком, даже получив фокус (ГУ 25.12). RetroMD.exe → RetroCE.exe:
   `WM_COPYDATA` (`0x524D4431`): `log\t…` (в журнал RetroCE) и `voice\ton=N` (голосовой канал через VHAP RetroCE).
   RetroCE.exe → RetroMD.exe: `WM_APP+1` (показать/спрятать — VestaHome свернул/развернул) и `WM_CLOSE` при выходе.
   Код выхода: 0 — «Другая игра» (вернуться в список), 2 — «Выход» (закрыть обе). VestaHome видит одно окно
